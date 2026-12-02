@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Download PV data from an EPICS Archiver Appliance in camonitor (default) or JSON format.
+Download PV data from an EPICS Archiver Appliance in camonitor (default),
+human-readable table, CSV, or raw JSON format.
 Uses only the Python Standard Library with strict ISO 8601 validation
 and streaming gzip/deflate decompression.
 """
@@ -8,6 +9,7 @@ and streaming gzip/deflate decompression.
 import argparse
 from datetime import datetime, timedelta, timezone
 import gzip
+import csv
 import json
 import re
 import shutil
@@ -89,6 +91,42 @@ EPICS_STATUSES = {
     20: "READ_ACCESS",
     21: "WRITE_ACCESS",
 }
+
+# Abbreviations for --map-key in human-readable table mode
+ABBREV_DISCONNECTED = ("DISC", "*** disconnected")
+
+EPICS_SEVERITIES_ABBREV = {
+    0: ("NO_ALM", "NO_ALARM (Severity)"),
+    1: ("MIN", "MINOR (Severity)"),
+    2: ("MAJ", "MAJOR (Severity)"),
+    3: ("INV", "INVALID (Severity)"),
+}
+
+EPICS_STATUSES_ABBREV = {
+    0: ("NO_ALM", "NO_ALARM (Status)"),
+    1: ("READ", "READ (Status)"),
+    2: ("WRITE", "WRITE (Status)"),
+    3: ("HIHI", "HIHI (Status)"),
+    4: ("HIGH", "HIGH (Status)"),
+    5: ("LOLO", "LOLO (Status)"),
+    6: ("LOW", "LOW (Status)"),
+    7: ("STATE", "STATE (Status)"),
+    8: ("COS", "COS (Status)"),
+    9: ("COMM", "COMM (Status)"),
+    10: ("TMOUT", "TIMEOUT (Status)"),
+    11: ("HWLIM", "HWLIMIT (Status)"),
+    12: ("CALC", "CALC (Status)"),
+    13: ("SCAN", "SCAN (Status)"),
+    14: ("LINK", "LINK (Status)"),
+    15: ("SOFT", "SOFT (Status)"),
+    16: ("BADSUB", "BAD_SUB (Status)"),
+    17: ("UDF", "UDF / UNDEFINED (Status)"),
+    18: ("DISABL", "DISABLE (Status)"),
+    19: ("SIMM", "SIMM (Status)"),
+    20: ("RD_ACC", "READ_ACCESS (Status)"),
+    21: ("WR_ACC", "WRITE_ACCESS (Status)"),
+}
+
 
 
 def format_tz_offset(td: timedelta) -> str:
@@ -221,7 +259,10 @@ def parse_arguments():
         "    --to (anchors end), but not both."
     )
     parser = argparse.ArgumentParser(
-        description="Download PV data from an EPICS Archiver Appliance in camonitor (default) or JSON format.",
+        description=(
+            "Download PV data from an EPICS Archiver Appliance in camonitor (default), "
+            "table, CSV, or JSON format."
+        ),
         epilog=epilog_text,
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -270,15 +311,36 @@ def parse_arguments():
             "Anchors to 'now' unless --from or --to is specified."
         )
     )
-    parser.add_argument(
+    format_group = parser.add_mutually_exclusive_group()
+    format_group.add_argument(
         "--json",
         action="store_true",
         help="Return data in raw JSON format instead of the default camonitor format"
     )
+    format_group.add_argument(
+        "--table",
+        action="store_true",
+        help="Format output as a human-readable aligned table with a column for each PV"
+    )
+    format_group.add_argument(
+        "--csv",
+        action="store_true",
+        help="Format output as semicolon-separated CSV with a column for each PV"
+    )
+    parser.add_argument(
+        "--map-key",
+        action="store_true",
+        help="In --table mode, abbreviate PV column headers and status/alarm flags and print a legend below"
+    )
+    parser.add_argument(
+        "--forward-fill",
+        action="store_true",
+        help="In --table or --csv mode, fill missing cells with the most recent known value of each PV"
+    )
     parser.add_argument(
         "--include-initial",
         action="store_true",
-        help="In camonitor mode (default), include the initial Archiver sample prior to --from"
+        help="In camonitor, table, or csv mode, include the initial Archiver sample prior to --from"
     )
     parser.add_argument(
         "-v", "--verbose",
@@ -299,6 +361,12 @@ def parse_arguments():
     )
 
     args = parser.parse_args()
+
+    if args.map_key and not args.table:
+        parser.error("argument --map-key is only allowed with --table")
+
+    if args.forward_fill and not (args.table or args.csv):
+        parser.error("argument --forward-fill is only allowed with --table or --csv")
 
     if args.facility is not None and args.base_url is not None:
         parser.error("argument --facility/-f: not allowed with argument --base-url/-b")
@@ -580,41 +648,57 @@ def format_value(val, enum_map: dict[int, str], prec: int | None) -> str:
     return str(val)
 
 
-def format_alarm(status: int, severity: int) -> str:
+def format_alarm(
+    status: int,
+    severity: int,
+    abbreviate: bool = False,
+    used_abbrevs: dict[str, str] | None = None
+) -> str:
     """
     Return the EPICS alarm string (e.g. 'TIMEOUT INVALID') if status or severity
-    is non-zero, or empty string if NO_ALARM.
+    is non-zero, or empty string if NO_ALARM. Supports abbreviated tokens for --map-key.
     """
     if severity == 0 and status == 0:
         return ""
+    if abbreviate:
+        stat_code, stat_desc = EPICS_STATUSES_ABBREV.get(
+            status, (f"ST_{status}", f"STAT_{status} (Status)")
+        )
+        sev_code, sev_desc = EPICS_SEVERITIES_ABBREV.get(
+            severity, (f"SV_{severity}", f"SEV_{severity} (Severity)")
+        )
+        if used_abbrevs is not None:
+            used_abbrevs[stat_code] = stat_desc
+            used_abbrevs[sev_code] = sev_desc
+        return f"{stat_code} {sev_code}"
+
     stat_str = EPICS_STATUSES.get(status, f"STAT_{status}")
     sev_str = EPICS_SEVERITIES.get(severity, f"SEV_{severity}")
     return f"{stat_str} {sev_str}"
 
 
-def process_camonitor_output(
+def collect_archiver_events(
     base_url: str,
     data_url: str,
-    output_file: str | None,
-    from_epoch: float | None = None,
-    include_initial: bool = False,
+    abbreviate: bool = False,
     verbose: bool = False
-):
+) -> tuple[list[tuple[int, int, int, str, str]], dict[str, str]]:
     """
-    Fetch JSON archive data and PV metadata, synthesize camonitor events
-    (including '*** disconnected' from cnxlostepsecs), sort chronologically
-    (and by PV name on identical timestamps), and output formatted lines.
+    Fetch JSON archive data and PV metadata, synthesize events (including
+    connection loss from cnxlostepsecs), and return:
+      (events_list, used_abbreviations_dict)
+    Each item in events_list is:
+      (secs, nanos, event_type_order, pv_name, formatted_cell_text)
+    where event_type_order is 0 for disconnected and 1 for value events.
     """
     payload = fetch_json(data_url, verbose=verbose)
     if not isinstance(payload, list):
         print("Error: Unexpected JSON structure from archiver (expected a list).", file=sys.stderr)
         sys.exit(1)
 
-    # Event tuple structure for sorting:
-    # (secs, nanos, event_type_order, pv_name, formatted_text_after_timestamp)
-    # event_type_order: 0 for '*** disconnected', 1 for value event
     events = []
     metadata_cache = {}
+    used_abbrevs: dict[str, str] = {}
 
     for pv_block in payload:
         meta = pv_block.get("meta", {})
@@ -654,18 +738,51 @@ def process_camonitor_output(
                     else:
                         lost_secs = int(raw_lost)
                         lost_nanos = 0
-                    events.append((lost_secs, lost_nanos, 0, pv_name, "*** disconnected"))
+                    if abbreviate:
+                        disc_code, disc_desc = ABBREV_DISCONNECTED
+                        used_abbrevs[disc_code] = disc_desc
+                        disc_text = disc_code
+                    else:
+                        disc_text = "*** disconnected"
+                    events.append((lost_secs, lost_nanos, 0, pv_name, disc_text))
                 except ValueError:
                     pass
 
             val_str = format_value(val, enum_map, prec)
-            alarm_str = format_alarm(status, severity)
+            alarm_str = format_alarm(
+                status,
+                severity,
+                abbreviate=abbreviate,
+                used_abbrevs=used_abbrevs
+            )
             if alarm_str:
                 display_rhs = f"{val_str} {alarm_str}"
             else:
                 display_rhs = val_str
 
             events.append((secs, nanos, 1, pv_name, display_rhs))
+
+    return events, used_abbrevs
+
+
+def process_camonitor_output(
+    base_url: str,
+    data_url: str,
+    output_file: str | None,
+    from_epoch: float | None = None,
+    include_initial: bool = False,
+    verbose: bool = False
+):
+    """
+    Fetch archive events, filter and sort chronologically (and by PV name on
+    identical timestamps), and output lines formatted like EPICS camonitor.
+    """
+    events, _ = collect_archiver_events(
+        base_url=base_url,
+        data_url=data_url,
+        abbreviate=False,
+        verbose=verbose
+    )
 
     # Filter out the Archiver's pre-range initial sample unless --include-initial is set
     if from_epoch is not None and not include_initial:
@@ -689,6 +806,135 @@ def process_camonitor_output(
             out_fp.close()
 
 
+def process_tabular_output(
+    base_url: str,
+    data_url: str,
+    pvs: list[str],
+    output_file: str | None,
+    from_epoch: float | None = None,
+    include_initial: bool = False,
+    forward_fill: bool = False,
+    csv_mode: bool = False,
+    map_key: bool = False,
+    verbose: bool = False
+):
+    """
+    Build a timestamp-aligned table with columns ordered as given on the command line:
+      time | <PV1> | <PV2> | ...
+    Supports sparse (default) or forward-fill mode, and outputs either a human-readable
+    aligned table (with optional --map-key legend) or a semicolon-delimited CSV.
+    """
+    abbreviate = map_key and not csv_mode
+    events, used_abbrevs = collect_archiver_events(
+        base_url=base_url,
+        data_url=data_url,
+        abbreviate=abbreviate,
+        verbose=verbose
+    )
+
+    # Keep Unique PVs in exact command-line order while mapping column indices
+    pv_to_indices: dict[str, list[int]] = {}
+    for idx, pv in enumerate(pvs):
+        pv_to_indices.setdefault(pv, []).append(idx)
+
+    num_pvs = len(pvs)
+
+    # Sort chronologically by (secs, nanos, event_type_order)
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+
+    # Group events by exact (secs, nanos) timestamp
+    grouped_timestamps: list[tuple[int, int, dict[str, str]]] = []
+    current_key: tuple[int, int] | None = None
+    current_updates: dict[str, str] = {}
+
+    for secs, nanos, _, pv_name, rhs in events:
+        key = (secs, nanos)
+        if key != current_key:
+            if current_key is not None:
+                grouped_timestamps.append((current_key[0], current_key[1], current_updates))
+            current_key = key
+            current_updates = {}
+        # If both disconnected (0) and a value (1) share the exact same timestamp,
+        # value (1) comes second and updates the cell for that timestamp.
+        current_updates[pv_name] = rhs
+
+    if current_key is not None:
+        grouped_timestamps.append((current_key[0], current_key[1], current_updates))
+
+    rows: list[list[str]] = []
+    last_known_values = [""] * num_pvs
+
+    for secs, nanos, updates in grouped_timestamps:
+        ts_epoch = secs + nanos / 1e9
+        is_pre_range = (from_epoch is not None) and (ts_epoch < from_epoch)
+
+        if is_pre_range and not include_initial:
+            # Seed forward-fill state from the Archiver's initial pre-range sample
+            if forward_fill:
+                for pv_name, val_str in updates.items():
+                    for col_idx in pv_to_indices.get(pv_name, []):
+                        last_known_values[col_idx] = val_str
+            continue
+
+        if forward_fill:
+            for pv_name, val_str in updates.items():
+                for col_idx in pv_to_indices.get(pv_name, []):
+                    last_known_values[col_idx] = val_str
+            row_cells = list(last_known_values)
+        else:
+            row_cells = [""] * num_pvs
+            for pv_name, val_str in updates.items():
+                for col_idx in pv_to_indices.get(pv_name, []):
+                    row_cells[col_idx] = val_str
+
+        ts_str = format_camonitor_timestamp(secs, nanos)
+        rows.append([ts_str] + row_cells)
+
+    if abbreviate:
+        pv_headers = [f"PV{i + 1}" for i in range(num_pvs)]
+    else:
+        pv_headers = list(pvs)
+    headers = ["time"] + pv_headers
+
+    out_fp = open(output_file, "w", encoding="utf-8", newline="") if output_file else sys.stdout
+    try:
+        if csv_mode:
+            writer = csv.writer(out_fp, delimiter=";", lineterminator="\n")
+            writer.writerow(headers)
+            writer.writerows(rows)
+        else:
+            num_cols = len(headers)
+            col_widths = [len(h) for h in headers]
+            for row in rows:
+                for i in range(num_cols):
+                    if len(row[i]) > col_widths[i]:
+                        col_widths[i] = len(row[i])
+
+            header_line = " | ".join(headers[i].ljust(col_widths[i]) for i in range(num_cols))
+            sep_line = "-+-".join("-" * col_widths[i] for i in range(num_cols))
+            out_fp.write(f"{header_line}\n")
+            out_fp.write(f"{sep_line}\n")
+
+            for row in rows:
+                row_line = " | ".join(row[i].ljust(col_widths[i]) for i in range(num_cols))
+                out_fp.write(f"{row_line}\n")
+
+            if abbreviate:
+                out_fp.write("\nMap Keys (PV Columns):\n")
+                key_width = max((len(h) for h in pv_headers), default=3)
+                for hdr, pv_name in zip(pv_headers, pvs):
+                    out_fp.write(f"  {hdr:<{key_width}} = {pv_name}\n")
+
+                if used_abbrevs:
+                    out_fp.write("\nMap Keys (Status / Severity):\n")
+                    abbr_width = max(len(k) for k in used_abbrevs)
+                    for code, desc in sorted(used_abbrevs.items()):
+                        out_fp.write(f"  {code:<{abbr_width}} = {desc}\n")
+    finally:
+        if output_file:
+            out_fp.close()
+
+
 def main():
     args = parse_arguments()
 
@@ -705,7 +951,15 @@ def main():
         print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
         print(f"From Date        : {args.from_date}", file=sys.stderr)
         print(f"To Date          : {args.to_date}", file=sys.stderr)
-        print(f"Output Format    : {'raw JSON' if args.json else 'camonitor'}", file=sys.stderr)
+        if args.json:
+            fmt_desc = "raw JSON"
+        elif args.table:
+            fmt_desc = f"table ({'forward-fill' if args.forward_fill else 'sparse'}{', map-key' if args.map_key else ''})"
+        elif args.csv:
+            fmt_desc = f"CSV ({'forward-fill' if args.forward_fill else 'sparse'})"
+        else:
+            fmt_desc = "camonitor"
+        print(f"Output Format    : {fmt_desc}", file=sys.stderr)
         print(f"Data URL         : {data_url}", file=sys.stderr)
         if not args.json:
             for pv in args.pvs:
@@ -722,6 +976,19 @@ def main():
         download_raw_stream(
             url=data_url,
             output_file=args.output,
+            verbose=args.verbose
+        )
+    elif args.table or args.csv:
+        process_tabular_output(
+            base_url=args.base_url,
+            data_url=data_url,
+            pvs=args.pvs,
+            output_file=args.output,
+            from_epoch=args.from_epoch,
+            include_initial=args.include_initial,
+            forward_fill=args.forward_fill,
+            csv_mode=args.csv,
+            map_key=args.map_key,
             verbose=args.verbose
         )
     else:
