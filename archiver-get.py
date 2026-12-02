@@ -20,7 +20,10 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import zlib
+
+import io
+from typing import Any, Iterator
+from contextlib import contextmanager
 
 FACILITY_URLS = {
     "BESSY": "https://archiver.bessy.de/BESSY",
@@ -678,64 +681,42 @@ def check_server_reachable(base_url: str, verbose: bool = False):
         )
         sys.exit(1)
 
-
-class DeflateStream:
-    """Minimal file-like wrapper to stream-decompress 'deflate' HTTP responses."""
-    # pylint: disable= too-few-public-methods
-    def __init__(self, fp):
-        self.fp = fp
-        self.decompressor = zlib.decompressobj(32 + zlib.MAX_WBITS)
-        self.eof = False
-
-    def read(self, size=-1):
-        """Read data."""
-        if self.eof:
-            return b""
-        while True:
-            chunk = self.fp.read(CHUNK_SIZE if size < 0 else size)
-            if not chunk:
-                self.eof = True
-                return self.decompressor.flush()
-            data = self.decompressor.decompress(chunk)
-            if data:
-                return data
-
-
-def open_url_stream(url: str, verbose: bool = False):
+@contextmanager
+def open_url_stream(
+    url: str, verbose: bool = False
+) -> Iterator[io.BufferedIOBase]:
     """
-    Open an HTTP GET request with gzip/deflate compression support.
-    Returns a context-managed response object and the decompressed stream.
+    Context manager that opens an HTTP GET request with gzip compression support
+    and yields the decompressed byte stream.
     """
     headers = {
-        "Accept-Encoding": "gzip, deflate",
+        "Accept-Encoding": "gzip",
         "Accept": "application/json",
         "User-Agent": "EPICS-Archiver-Python-Client/1.0"
     }
     req = urllib.request.Request(url, headers=headers, method="GET")
-    # pylint: disable= consider-using-with
-    response = urllib.request.urlopen(req)
-    content_encoding = response.info().get("Content-Encoding", "").lower()
 
-    if verbose:
-        print(f"HTTP GET         : {url}", file=sys.stderr)
-        print(f"HTTP Status      : {response.status} {response.reason}", file=sys.stderr)
-        print(f"Content-Encoding : {content_encoding or 'none (uncompressed)'}", file=sys.stderr)
+    with urllib.request.urlopen(req) as response:
+        content_encoding = response.info().get("Content-Encoding", "").lower()
 
-    if "gzip" in content_encoding:
-        stream = gzip.GzipFile(fileobj=response, mode="rb")
-    elif "deflate" in content_encoding:
-        stream = DeflateStream(response)
-    else:
-        stream = response
+        if verbose:
+            print(f"HTTP GET         : {url}", file=sys.stderr)
+            print(f"HTTP Status      : {response.status} {response.reason}", file=sys.stderr)
+            print(f"Content-Encoding : "
+                  f"{content_encoding or 'none (uncompressed)'}",
+                  file=sys.stderr)
 
-    return response, stream
+        if "gzip" in content_encoding:
+            with gzip.GzipFile(fileobj=response, mode="rb") as gz_stream:
+                yield gz_stream
+        else:
+            yield response
 
 
-def download_raw_stream(url: str, output_file: str | None, verbose: bool = False):
+def download_raw_stream(url: str, output_file: str | None, verbose: bool = False) -> None:
     """Stream raw response directly to a file or standard output."""
     try:
-        response, stream = open_url_stream(url, verbose=verbose)
-        with response:
+        with open_url_stream(url, verbose=verbose) as stream:
             if output_file:
                 with open(output_file, "wb") as out_fp:
                     shutil.copyfileobj(stream, out_fp, length=CHUNK_SIZE)
@@ -753,13 +734,11 @@ def download_raw_stream(url: str, output_file: str | None, verbose: bool = False
         sys.exit(1)
 
 
-def fetch_json(url: str, verbose: bool = False):
+def fetch_json(url: str, verbose: bool = False) -> Any:
     """Fetch and parse JSON from a URL."""
     try:
-        response, stream = open_url_stream(url, verbose=verbose)
-        with response:
-            raw_bytes = stream.read()
-            return json.loads(raw_bytes.decode("utf-8"))
+        with open_url_stream(url, verbose=verbose) as stream:
+            return json.load(stream)
     except urllib.error.HTTPError as e:
         print(f"Error: HTTP {e.code} - {e.reason} for URL: {url}", file=sys.stderr)
         sys.exit(1)
@@ -771,21 +750,19 @@ def fetch_json(url: str, verbose: bool = False):
         sys.exit(1)
 
 
-def fetch_pv_metadata(base_url: str, pv: str, verbose: bool = False) -> dict:
+def fetch_pv_metadata(base_url: str, pv: str, verbose: bool = False) -> dict[str, Any]:
     """
     Fetch metadata for a single PV. If metadata retrieval fails (e.g. 404),
     return an empty dict gracefully so data formatting can still proceed.
     """
     meta_url = build_metadata_url(base_url, pv)
-    # pylint: disable= broad-except
     try:
-        response, stream = open_url_stream(meta_url, verbose=verbose)
-        with response:
-            data = json.loads(stream.read().decode("utf-8"))
+        with open_url_stream(meta_url, verbose=verbose) as stream:
+            data = json.load(stream)
             if isinstance(data, dict):
                 return data
             return {}
-    except Exception as e:
+    except (urllib.error.URLError, json.JSONDecodeError, OSError) as e:
         if verbose:
             print(f"Warning: Could not fetch metadata for {pv} ({e})", file=sys.stderr)
         return {}
