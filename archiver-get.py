@@ -614,14 +614,18 @@ def build_metadata_url(base_url: str, pv: str) -> str:
 
 
 def build_find_url(base_url: str, regex: str) -> str:
-    """
+    r"""
     Construct the retrieval/bpl/getMatchingPVs URL from the archiver base_url.
     Example:
       https://archiver.bessy.de/BESSY
       -> https://archiver.bessy.de/BESSY/retrieval/bpl/getMatchingPVs?regex=...
+    Note: Square brackets and other regex metacharacters (like [, ], {, }, |, ^, \)
+    must be percent-encoded in the query string so Apache Tomcat does not reject
+    the request with HTTP 400 Bad Request.
     """
     clean_base = base_url.rstrip("/")
-    return f"{clean_base}/retrieval/bpl/getMatchingPVs?regex={encode_param(regex)}"
+    encoded_regex = urllib.parse.quote(regex, safe=":*")
+    return f"{clean_base}/retrieval/bpl/getMatchingPVs?regex={encoded_regex}"
 
 
 def check_server_reachable(base_url: str, verbose: bool = False):
