@@ -17,10 +17,11 @@ import urllib.parse
 import urllib.request
 import zlib
 
-DEFAULT_BASE_URL = "https://archiver.bessy.de/BESSY/retrieval/data"
+DEFAULT_BASE_URL = "https://archiver.bessy.de/BESSY"
 DATA_ENDPOINT = "getData.json"
 DATA_ENDPOINT_PVS = "getDataForPVs.json"
 CHUNK_SIZE = 64 * 1024  # 64 KB chunks for memory-efficient streaming
+REACHABILITY_TIMEOUT = 5  # Seconds to wait when testing if the server is reachable
 
 # Strict ISO 8601 Regex enforcing:
 # - YYYY-MM-DD with dashes
@@ -225,7 +226,7 @@ def parse_arguments():
     parser.add_argument(
         "-b", "--base-url",
         default=DEFAULT_BASE_URL,
-        help=f"Specify archiver data base URL (default: {DEFAULT_BASE_URL})"
+        help=f"Specify archiver base URL (default: {DEFAULT_BASE_URL})"
     )
     parser.add_argument(
         "-s", "--from",
@@ -356,22 +357,53 @@ def build_data_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_d
     query_parts.append(f"to={encode_param(to_date)}")
 
     query_string = "&".join(query_parts)
-    return f"{clean_base}/{endpoint}?{query_string}"
+    return f"{clean_base}/retrieval/data/{endpoint}?{query_string}"
 
 
 def build_metadata_url(base_url: str, pv: str) -> str:
     """
-    Derive the bpl/getMetadata URL from the retrieval data base_url.
+    Construct the retrieval/bpl/getMetadata URL from the archiver base_url.
     Example:
-      https://archiver.bessy.de/BESSY/retrieval/data
+      https://archiver.bessy.de/BESSY
       -> https://archiver.bessy.de/BESSY/retrieval/bpl/getMetadata?pv=...
     """
     clean_base = base_url.rstrip("/")
-    if clean_base.endswith("/data"):
-        retrieval_root = clean_base[:-5]
-    else:
-        retrieval_root = clean_base
-    return f"{retrieval_root}/bpl/getMetadata?pv={encode_param(pv)}"
+    return f"{clean_base}/retrieval/bpl/getMetadata?pv={encode_param(pv)}"
+
+
+def check_server_reachable(base_url: str, verbose: bool = False):
+    """
+    Perform a quick connectivity test against the web server at base_url.
+    Any HTTP response (including 4xx/5xx on the base path) proves the server
+    is reachable over the network. If the connection fails or times out,
+    abort with an error message showing the unreachable URL.
+    """
+    test_url = base_url.rstrip("/")
+    req = urllib.request.Request(
+        test_url,
+        headers={"User-Agent": "EPICS-Archiver-Python-Client/1.0"},
+        method="HEAD"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=REACHABILITY_TIMEOUT) as response:
+            if verbose:
+                print(f"Server Reachable : {test_url} (HTTP {response.status})", file=sys.stderr)
+    except urllib.error.HTTPError as e:
+        # An HTTPError (e.g. 404 or 405 on the base URL) still means the web server responded
+        if verbose:
+            print(f"Server Reachable : {test_url} (HTTP {e.code})", file=sys.stderr)
+    except urllib.error.URLError as e:
+        print(
+            f"Error: Web server at '{test_url}' is not reachable ({e.reason}).",
+            file=sys.stderr
+        )
+        sys.exit(1)
+    except Exception as e:
+        print(
+            f"Error: Web server at '{test_url}' is not reachable ({e}).",
+            file=sys.stderr
+        )
+        sys.exit(1)
 
 
 class DeflateStream:
@@ -652,6 +684,8 @@ def main():
         print("Dry run enabled. Exiting without downloading.", file=sys.stderr)
         sys.exit(0)
 
+    check_server_reachable(args.base_url, verbose=args.verbose)
+
     if args.camonitor:
         process_camonitor_output(
             base_url=args.base_url,
@@ -671,7 +705,6 @@ def main():
     if args.verbose:
         target_desc = f"'{args.output}'" if args.output else "stdout"
         print(f"Success: Archiver data written to {target_desc}.", file=sys.stderr)
-
 
 if __name__ == "__main__":
     main()
