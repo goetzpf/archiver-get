@@ -3,7 +3,7 @@
 Download PV data from an EPICS Archiver Appliance in camonitor (default),
 human-readable table, CSV, or raw JSON format.
 Uses only the Python Standard Library with strict ISO 8601 validation
-and streaming gzip/deflate decompression.
+and streaming gzip decompression.
 """
 
 # pylint: disable= too-many-lines
@@ -33,8 +33,10 @@ FACILITY_URLS = {
 }
 
 DEFAULT_BASE_URL = FACILITY_URLS["BESSY"]
-DATA_ENDPOINT = "getData.json"
-DATA_ENDPOINT_PVS = "getDataForPVs.json"
+DATA_ENDPOINT_PVS = "retrieval/data/getDataForPVs.json"
+DATA_ENDPOINT_META = "retrieval/bpl/getMetadata"
+DATA_ENDPOINT_FIND = "retrieval/bpl/getMatchingPVs"
+
 CHUNK_SIZE = 64 * 1024  # 64 KB chunks for memory-efficient streaming
 REACHABILITY_TIMEOUT = 5  # Seconds to wait when testing if the server is reachable
 
@@ -608,7 +610,7 @@ def encode_param(value: str) -> str:
     return urllib.parse.quote(normalized, safe=":()[]")
 
 
-def build_data_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_date: str) -> str:
+def build_data_url(base_url: str, pvs: list, from_date: str, to_date: str) -> str:
     """Construct the full EPICS Archiver data retrieval URL."""
     clean_base = base_url.rstrip("/")
 
@@ -617,7 +619,7 @@ def build_data_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_d
     query_parts.append(f"to={encode_param(to_date)}")
 
     query_string = "&".join(query_parts)
-    return f"{clean_base}/retrieval/data/{endpoint}?{query_string}"
+    return f"{clean_base}/{DATA_ENDPOINT_PVS}?{query_string}"
 
 
 def build_metadata_url(base_url: str, pv: str) -> str:
@@ -628,7 +630,7 @@ def build_metadata_url(base_url: str, pv: str) -> str:
       -> https://archiver.bessy.de/BESSY/retrieval/bpl/getMetadata?pv=...
     """
     clean_base = base_url.rstrip("/")
-    return f"{clean_base}/retrieval/bpl/getMetadata?pv={encode_param(pv)}"
+    return f"{clean_base}/{DATA_ENDPOINT_META}?pv={encode_param(pv)}"
 
 
 def build_find_url(base_url: str, regex: str) -> str:
@@ -643,7 +645,7 @@ def build_find_url(base_url: str, regex: str) -> str:
     """
     clean_base = base_url.rstrip("/")
     encoded_regex = urllib.parse.quote(regex, safe=":*")
-    return f"{clean_base}/retrieval/bpl/getMatchingPVs?regex={encoded_regex}"
+    return f"{clean_base}/{DATA_ENDPOINT_FIND}?regex={encoded_regex}"
 
 
 def check_server_reachable(base_url: str, verbose: bool = False):
@@ -1458,7 +1460,6 @@ def main():
 
     data_url = build_data_url(
         base_url=args.base_url,
-        endpoint=DATA_ENDPOINT_PVS,
         pvs=args.pvs,
         from_date=args.from_date,
         to_date=args.to_date
