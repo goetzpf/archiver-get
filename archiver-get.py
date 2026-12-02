@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
 Download PV data from an EPICS Archiver Appliance in JSON format.
-Uses only the Python Standard Library with streaming gzip/deflate decompression.
+Uses only the Python Standard Library with strict ISO 8601 validation
+and streaming gzip/deflate decompression.
 """
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import gzip
+import re
 import shutil
 import sys
 import urllib.error
@@ -16,6 +19,79 @@ import zlib
 DEFAULT_BASE_URL = "https://archiver.bessy.de/BESSY/retrieval/data"
 ENDPOINT = "getData.json"
 CHUNK_SIZE = 64 * 1024  # 64 KB chunks for memory-efficient streaming
+
+# Strict ISO 8601 Regex enforcing:
+# - YYYY-MM-DD with dashes
+# - Literal 'T' separator
+# - HH:MM:SS with colons (and optional .microseconds)
+# - Optional timezone: 'Z', '+HH', '-HH', '+HH:MM', '-HH:MM', '+HHMM', '-HHMM'
+ISO8601_REGEX = re.compile(
+    r"^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})"
+    r"(?P<fraction>\.\d+)?"
+    r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?$"
+)
+
+
+def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime]:
+    """
+    Validate that date_str strictly follows ISO 8601 format:
+    YYYY-MM-DDTHH:MM:SS[.sss][Z|+HH[:MM]|-HH[:MM]]
+    Returns (normalized_date_str, parsed_datetime_obj).
+    Aborts the program with an error message if invalid.
+    """
+    # Normalize any pre-encoded '%2B' back to '+' before validating
+    normalized = urllib.parse.unquote(date_str.strip())
+
+    match = ISO8601_REGEX.match(normalized)
+    if not match:
+        print(
+            f"Error: Invalid ISO 8601 date format for {param_name}: '{date_str}'\n"
+            "Expected format: YYYY-MM-DDTHH:MM:SS[+HH[:MM]|Z] "
+            "(with dashes in date, 'T' separator, and colons in time,\n"
+            "e.g., '2019-01-31T08:00:00+02' or '2019-01-31T08:00:00Z').",
+            file=sys.stderr
+        )
+        sys.exit(1)
+
+    dt_part = match.group("datetime")
+    frac_part = match.group("fraction") or ""
+    tz_part = match.group("tz")
+
+    # Validate calendar correctness (e.g. reject 2019-02-30 or hour 25)
+    try:
+        dt = datetime.strptime(dt_part, "%Y-%m-%dT%H:%M:%S")
+        if frac_part:
+            # Pad or truncate fraction to 6 digits (microseconds)
+            micros = int(frac_part[1:].ljust(6, "0")[:6])
+            dt = dt.replace(microsecond=micros)
+    except ValueError as e:
+        print(
+            f"Error: Invalid calendar date or time for {param_name} ('{date_str}'): {e}",
+            file=sys.stderr
+        )
+        sys.exit(1)
+
+    # Parse and validate timezone offset if provided
+    if tz_part:
+        if tz_part == "Z":
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            sign = 1 if tz_part[0] == "+" else -1
+            tz_digits = tz_part[1:].replace(":", "")
+            tz_hours = int(tz_digits[:2])
+            tz_minutes = int(tz_digits[2:4]) if len(tz_digits) == 4 else 0
+
+            if tz_hours > 23 or tz_minutes > 59:
+                print(
+                    f"Error: Invalid timezone offset '{tz_part}' in {param_name} ('{date_str}').",
+                    file=sys.stderr
+                )
+                sys.exit(1)
+
+            offset = timedelta(hours=tz_hours, minutes=tz_minutes) * sign
+            dt = dt.replace(tzinfo=timezone(offset))
+
+    return normalized, dt
 
 
 def parse_arguments():
@@ -35,12 +111,12 @@ def parse_arguments():
     parser.add_argument(
         "-s", "--from",
         dest="from_date",
-        help="Start date in ISO format (e.g. 2019-01-31T08:00:00+02)"
+        help="Start date in ISO 8601 format (e.g. 2019-01-31T08:00:00+02)"
     )
     parser.add_argument(
         "-e", "--to",
         dest="to_date",
-        help="End date in ISO format (e.g. 2019-01-31T08:01:00+02)"
+        help="End date in ISO 8601 format (e.g. 2019-01-31T08:01:00+02)"
     )
     parser.add_argument(
         "-r", "--range",
@@ -80,6 +156,19 @@ def parse_arguments():
             "You must specify both start and end dates "
             "(using --from and --to, or --range)."
         )
+
+    # Perform strict ISO 8601 syntactic and calendar validation
+    args.from_date, from_dt = validate_iso8601_date(args.from_date, "--from")
+    args.to_date, to_dt = validate_iso8601_date(args.to_date, "--to")
+
+    # Chronological sanity check if both dates have timezone info (or both lack it)
+    if (from_dt.tzinfo is None) == (to_dt.tzinfo is None):
+        if from_dt > to_dt:
+            print(
+                f"Error: Start date ({args.from_date}) cannot be after end date ({args.to_date}).",
+                file=sys.stderr
+            )
+            sys.exit(1)
 
     return args
 
@@ -136,7 +225,6 @@ def download_stream(url: str, output_file: str, verbose: bool = False):
             if "gzip" in content_encoding:
                 stream = gzip.GzipFile(fileobj=response, mode="rb")
             elif "deflate" in content_encoding:
-                # Stream-decompress raw deflate or zlib-wrapped deflate data
                 stream = DeflateStream(response)
             else:
                 stream = response
