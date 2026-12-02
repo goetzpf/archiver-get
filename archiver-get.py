@@ -341,6 +341,14 @@ def parse_arguments():
     # pylint: disable= too-many-branches
     # pylint: disable= too-many-statements
     epilog_text = (
+        "Commands:\n"
+        "  get    Fetch archiver data for the specified PV(s)\n"
+        "  check  Check if all provided PVs exist in the archiver and exit\n"
+        "         (non-zero exit code if any PV is missing)\n"
+        "  meta   Fetch and print metadata for all provided PVs without downloading\n"
+        "         archive data (can be combined with --json, --table, --csv, --map, --map-key)\n"
+        "  find   Find PVs matching the given regular expression(s) and exit\n"
+        "         (can be combined with --json; non-zero exit code if no PVs match)\n\n"
         "Time range defaults and rules:\n"
         "  - If none of --from, --to, or --range is given, fetches the last 1 hour from now.\n"
         "  - If only --from is given, fetches 1 day starting at --from.\n"
@@ -405,29 +413,6 @@ def parse_arguments():
             "Anchors to 'now' unless --from or --to is specified."
         )
     )
-    mode_group = parser.add_mutually_exclusive_group()
-    mode_group.add_argument(
-        "--check",
-        action="store_true",
-        help="Check if all provided PVs exist in the archiver and exit "
-             "(non-zero exit code if any PV is missing)"
-    )
-    mode_group.add_argument(
-        "--metadata",
-        action="store_true",
-        help=(
-            "Fetch and print metadata for all provided PVs without downloading archive data "
-            "(can be combined with --json, --table, --csv, --map, and --map-key)"
-        )
-    )
-    mode_group.add_argument(
-        "--find",
-        action="store_true",
-        help=(
-            "Find PVs matching the given regular expression(s) and exit "
-            "(can be combined with --json; non-zero exit code if no PVs match)"
-        )
-    )
     format_group = parser.add_mutually_exclusive_group()
     format_group.add_argument(
         "--json",
@@ -486,31 +471,46 @@ def parse_arguments():
         help="Just show what the script would do"
     )
     parser.add_argument(
+        "command",
+        metavar="COMMAND",
+        choices=("get", "check", "meta", "find"),
+        help=(
+            "Action to perform: 'get' (fetch PV archive data), "
+            "'check' (check if PVs exist), "
+            "'meta' (fetch PV metadata), or "
+            "'find' (find PVs matching regex)"
+        )
+    )
+    parser.add_argument(
         "pvs",
         metavar="PV",
         nargs="+",
-        help="One or more EPICS Process Variable names (or regular expressions when --find is used)"
+        help="One or more EPICS Process Variable names (or regular expressions when 'find' is used)"
     )
 
     args = parser.parse_args()
 
+    args.check = args.command == "check"
+    args.metadata = args.command == "meta"
+    args.find = args.command == "find"
+
     if args.check:
         if args.json or args.table or args.csv:
-            parser.error("argument --check cannot be combined with --json, --table, or --csv")
+            parser.error("command 'check' cannot be combined with --json, --table, or --csv")
         if args.custom_maps or args.map_key or args.forward_fill or args.include_initial:
-            parser.error("argument --check cannot be combined with table/data formatting options")
+            parser.error("command 'check' cannot be combined with table/data formatting options")
 
     if args.metadata:
         if args.forward_fill:
-            parser.error("argument --forward-fill is not applicable with --metadata")
+            parser.error("argument --forward-fill is not applicable with command 'meta'")
         if args.include_initial:
-            parser.error("argument --include-initial is not applicable with --metadata")
+            parser.error("argument --include-initial is not applicable with command 'meta'")
 
     if args.find:
         if args.table or args.csv:
-            parser.error("argument --find cannot be combined with --table or --csv")
+            parser.error("command 'find' cannot be combined with --table or --csv")
         if args.custom_maps or args.map_key or args.forward_fill or args.include_initial:
-            parser.error("argument --find cannot be combined with table/data formatting options")
+            parser.error("command 'find' cannot be combined with table/data formatting options")
 
     if args.custom_maps and not (args.table or args.csv):
         parser.error("argument --map is only allowed with --table or --csv")
@@ -1466,6 +1466,7 @@ def main():
 
     if args.verbose or args.dry_run:
         print(f"Base URL         : {args.base_url.rstrip('/')}", file=sys.stderr)
+        print(f"Command          : {args.command}", file=sys.stderr)
         if args.find:
             print(f"Regexes ({len(args.pvs)})      : {' '.join(args.pvs)}", file=sys.stderr)
         else:
