@@ -139,7 +139,17 @@ DISCONNECTED_ALIASES = {
     "DISC",
 }
 
-
+# Metadata keys from EPICS Archiver Appliance getMetadata that represent Unix epoch seconds
+METADATA_TIMESTAMP_KEYS = {
+    "creationtime",
+    "modificationtime",
+    "cnxlostepsecs",
+    "cnxregainedepsecs",
+    "lastevent",
+    "firstevent",
+    "lastrotateiontime",
+    "lastrotationtime",
+}
 
 def format_tz_offset(td: timedelta) -> str:
     """
@@ -382,6 +392,20 @@ def parse_arguments():
             "Anchors to 'now' unless --from or --to is specified."
         )
     )
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--check",
+        action="store_true",
+        help="Check if all provided PVs exist in the archiver and exit (non-zero exit code if any PV is missing)"
+    )
+    mode_group.add_argument(
+        "--metadata",
+        action="store_true",
+        help=(
+            "Fetch and print metadata for all provided PVs without downloading archive data "
+            "(can be combined with --json, --table, --csv, --map, and --map-key)"
+        )
+    )
     format_group = parser.add_mutually_exclusive_group()
     format_group.add_argument(
         "--json",
@@ -443,6 +467,18 @@ def parse_arguments():
     )
 
     args = parser.parse_args()
+
+    if args.check:
+        if args.json or args.table or args.csv:
+            parser.error("argument --check cannot be combined with --json, --table, or --csv")
+        if args.custom_maps or args.map_key or args.forward_fill or args.include_initial:
+            parser.error("argument --check cannot be combined with table/data formatting options")
+
+    if args.metadata:
+        if args.forward_fill:
+            parser.error("argument --forward-fill is not applicable with --metadata")
+        if args.include_initial:
+            parser.error("argument --include-initial is not applicable with --metadata")
 
     if args.custom_maps and not (args.table or args.csv):
         parser.error("argument --map is only allowed with --table or --csv")
@@ -696,7 +732,10 @@ def fetch_pv_metadata(base_url: str, pv: str, verbose: bool = False) -> dict:
     try:
         response, stream = open_url_stream(meta_url, verbose=verbose)
         with response:
-            return json.loads(stream.read().decode("utf-8"))
+            data = json.loads(stream.read().decode("utf-8"))
+            if isinstance(data, dict):
+                return data
+            return {}
     except Exception as e:
         if verbose:
             print(f"Warning: Could not fetch metadata for {pv} ({e})", file=sys.stderr)
@@ -727,6 +766,243 @@ def format_camonitor_timestamp(secs: int, nanos: int) -> str:
         micros -= 1_000_000
     dt = datetime.fromtimestamp(secs)
     return f"{dt.strftime('%Y-%m-%d %H:%M:%S')}.{micros:06d}"
+
+
+def is_metadata_timestamp_key(key: str) -> bool:
+    """
+    Determine whether a metadata field key represents an epoch timestamp.
+    """
+    key_lower = key.lower()
+    if key_lower in METADATA_TIMESTAMP_KEYS:
+        return True
+    if key_lower.endswith("time") or key_lower.endswith("epsecs") or key_lower.endswith("timestamp"):
+        return True
+    return False
+
+
+def format_metadata_value(key: str, val) -> str:
+    """
+    Format a single metadata field value for human-readable output.
+    Converts Unix epoch timestamps (in seconds or milliseconds) to human-readable local dates/times.
+    """
+    if val is None:
+        return ""
+
+    if is_metadata_timestamp_key(key):
+        try:
+            num_val = float(str(val).strip())
+            if num_val <= 0:
+                return str(val)
+            # Handle millisecond timestamps if greater than year 3000 in seconds
+            if num_val > 32503680000:
+                num_val = num_val / 1000.0
+            secs = int(num_val)
+            frac = num_val - secs
+            nanos = int(round(frac * 1_000_000_000))
+            if nanos > 0:
+                return format_camonitor_timestamp(secs, nanos)
+            dt = datetime.fromtimestamp(secs)
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except (ValueError, TypeError, OSError, OverflowError):
+            return str(val)
+
+    return str(val)
+
+
+def build_pv_column_headers(
+    pvs: list[str],
+    custom_pv_map: dict[str, str] | None = None,
+    abbreviate: bool = False
+) -> list[str]:
+    """
+    Build PV column headers using custom --map first, then auto-abbreviating
+    remaining unmapped PVs as PV1, PV2, ... if --map-key (abbreviate) is active.
+    """
+    pv_headers: list[str] = []
+    used_headers: set[str] = set()
+    if custom_pv_map:
+        used_headers.update(custom_pv_map.values())
+
+    for i, pv in enumerate(pvs):
+        if custom_pv_map and pv in custom_pv_map:
+            pv_headers.append(custom_pv_map[pv])
+        elif abbreviate:
+            auto_idx = i + 1
+            candidate = f"PV{auto_idx}"
+            while candidate in used_headers:
+                auto_idx += 1
+                candidate = f"PV{auto_idx}"
+            used_headers.add(candidate)
+            pv_headers.append(candidate)
+        else:
+            pv_headers.append(pv)
+
+    return pv_headers
+
+
+def process_check_pvs(
+    base_url: str,
+    pvs: list[str],
+    output_file: str | None,
+    verbose: bool = False
+) -> bool:
+    """
+    Check if each PV exists in the archiver by querying its metadata.
+    Prints '<PV>: OK' or '<PV>: NOT FOUND' for each PV.
+    Returns True if all PVs exist, False if one or more PVs do not exist.
+    """
+    all_exist = True
+    metadata_cache: dict[str, dict] = {}
+
+    out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
+    try:
+        for pv in pvs:
+            if pv not in metadata_cache:
+                metadata_cache[pv] = fetch_pv_metadata(base_url, pv, verbose=verbose)
+            meta = metadata_cache[pv]
+            if meta:
+                out_fp.write(f"{pv}: OK\n")
+            else:
+                out_fp.write(f"{pv}: NOT FOUND\n")
+                all_exist = False
+    finally:
+        if output_file:
+            out_fp.close()
+
+    return all_exist
+
+
+def process_metadata_output(
+    base_url: str,
+    pvs: list[str],
+    output_file: str | None,
+    json_mode: bool = False,
+    table_mode: bool = False,
+    csv_mode: bool = False,
+    map_key: bool = False,
+    custom_pv_map: dict[str, str] | None = None,
+    verbose: bool = False
+) -> bool:
+    """
+    Fetch metadata for all provided PVs and output in:
+      1. Raw JSON mode (--json): unmodified JSON from the archiver.
+      2. Table / CSV mode (--table / --csv): PVs as columns and metadata fields as rows,
+         supporting --map and --map-key.
+      3. Default human-readable mode: section per PV with formatted timestamps.
+    Returns True if all PVs were found, False if any PV was not found.
+    """
+    metadata_by_pv: dict[str, dict] = {}
+    all_exist = True
+
+    for pv in pvs:
+        if pv not in metadata_by_pv:
+            metadata_by_pv[pv] = fetch_pv_metadata(base_url, pv, verbose=verbose)
+        if not metadata_by_pv[pv]:
+            all_exist = False
+
+    out_fp = open(output_file, "w", encoding="utf-8", newline="" if csv_mode else None) if output_file else sys.stdout
+    try:
+        if json_mode:
+            if len(pvs) == 1:
+                pv = pvs[0]
+                raw_obj = metadata_by_pv[pv] if metadata_by_pv[pv] else {}
+                out_fp.write(json.dumps(raw_obj, indent=2) + "\n")
+            else:
+                combined = {
+                    pv: (metadata_by_pv[pv] if metadata_by_pv[pv] else None)
+                    for pv in pvs
+                }
+                out_fp.write(json.dumps(combined, indent=2) + "\n")
+        elif table_mode or csv_mode:
+            abbreviate = map_key and not csv_mode
+            pv_headers = build_pv_column_headers(
+                pvs=pvs,
+                custom_pv_map=custom_pv_map,
+                abbreviate=abbreviate
+            )
+            headers = ["field"] + pv_headers
+
+            # Collect all unique metadata keys across all found PVs
+            # Keep 'pvName' first if present, then sort remaining keys alphabetically
+            all_keys_set: set[str] = set()
+            for pv in pvs:
+                all_keys_set.update(metadata_by_pv[pv].keys())
+
+            ordered_keys: list[str] = []
+            if "pvName" in all_keys_set:
+                ordered_keys.append("pvName")
+                all_keys_set.remove("pvName")
+            ordered_keys.extend(sorted(all_keys_set))
+
+            rows: list[list[str]] = []
+            if not ordered_keys and not all_exist:
+                # No metadata fields at all (all PVs missing): show a status row
+                rows.append(["status"] + ["OK" if metadata_by_pv[pv] else "NOT FOUND" for pv in pvs])
+            else:
+                if not all_exist:
+                    rows.append(["status"] + ["OK" if metadata_by_pv[pv] else "NOT FOUND" for pv in pvs])
+                for key in ordered_keys:
+                    row_cells: list[str] = [key]
+                    for pv in pvs:
+                        meta = metadata_by_pv[pv]
+                        if not meta:
+                            row_cells.append("NOT FOUND")
+                        elif key in meta:
+                            row_cells.append(format_metadata_value(key, meta[key]))
+                        else:
+                            row_cells.append("")
+                    rows.append(row_cells)
+
+            if csv_mode:
+                writer = csv.writer(out_fp, delimiter=";", lineterminator="\n")
+                writer.writerow(headers)
+                writer.writerows(rows)
+            else:
+                num_cols = len(headers)
+                col_widths = [len(h) for h in headers]
+                for row in rows:
+                    for i in range(num_cols):
+                        if len(row[i]) > col_widths[i]:
+                            col_widths[i] = len(row[i])
+
+                header_line = " | ".join(headers[i].ljust(col_widths[i]) for i in range(num_cols))
+                sep_line = "-+-".join("-" * col_widths[i] for i in range(num_cols))
+                out_fp.write(f"{header_line}\n")
+                out_fp.write(f"{sep_line}\n")
+
+                for row in rows:
+                    row_line = " | ".join(row[i].ljust(col_widths[i]) for i in range(num_cols))
+                    out_fp.write(f"{row_line}\n")
+
+                if abbreviate:
+                    out_fp.write("\nMap Keys (PV Columns):\n")
+                    key_width = max((len(h) for h in pv_headers), default=3)
+                    for hdr, pv_name in zip(pv_headers, pvs):
+                        out_fp.write(f"  {hdr:<{key_width}} = {pv_name}\n")
+        else:
+            for idx, pv in enumerate(pvs):
+                if idx > 0:
+                    out_fp.write("\n")
+                meta = metadata_by_pv[pv]
+                if not meta:
+                    out_fp.write(f"{pv}: NOT FOUND\n")
+                    continue
+
+                out_fp.write(f"{pv}:\n")
+                keys = list(meta.keys())
+                ordered_keys = []
+                if "pvName" in meta:
+                    ordered_keys.append("pvName")
+                ordered_keys.extend(sorted(k for k in keys if k != "pvName"))
+                key_width = max((len(k) for k in ordered_keys), default=0)
+                for k in ordered_keys:
+                    val_str = format_metadata_value(k, meta[k])
+                    out_fp.write(f"  {k:<{key_width}} : {val_str}\n")
+    finally:
+        if output_file:
+            out_fp.close()
+
+    return all_exist
 
 
 def format_value(val, enum_map: dict[int, str], prec: int | None) -> str:
@@ -1023,24 +1299,11 @@ def process_tabular_output(
 
     # Build PV column headers using custom --map first, then auto-abbreviating
     # remaining unmapped PVs if --map-key is active.
-    pv_headers: list[str] = []
-    used_headers: set[str] = set()
-    if custom_pv_map:
-        used_headers.update(custom_pv_map.values())
-
-    for i, pv in enumerate(pvs):
-        if custom_pv_map and pv in custom_pv_map:
-            pv_headers.append(custom_pv_map[pv])
-        elif abbreviate:
-            auto_idx = i + 1
-            candidate = f"PV{auto_idx}"
-            while candidate in used_headers:
-                auto_idx += 1
-                candidate = f"PV{auto_idx}"
-            used_headers.add(candidate)
-            pv_headers.append(candidate)
-        else:
-            pv_headers.append(pv)
+    pv_headers = build_pv_column_headers(
+        pvs=pvs,
+        custom_pv_map=custom_pv_map,
+        abbreviate=abbreviate
+    )
 
     headers = ["time"] + pv_headers
 
@@ -1097,9 +1360,28 @@ def main():
     if args.verbose or args.dry_run:
         print(f"Base URL         : {args.base_url.rstrip('/')}", file=sys.stderr)
         print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
-        print(f"From Date        : {args.from_date}", file=sys.stderr)
-        print(f"To Date          : {args.to_date}", file=sys.stderr)
-        if args.json:
+        if not (args.check or args.metadata):
+            print(f"From Date        : {args.from_date}", file=sys.stderr)
+            print(f"To Date          : {args.to_date}", file=sys.stderr)
+        if args.check:
+            fmt_desc = "check PV existence"
+        elif args.metadata:
+            if args.json:
+                fmt_desc = "metadata (raw JSON)"
+            elif args.table:
+                opts = []
+                if args.custom_maps:
+                    opts.append("custom-map")
+                if args.map_key:
+                    opts.append("map-key")
+                opt_str = f" ({', '.join(opts)})" if opts else ""
+                fmt_desc = f"metadata table{opt_str}"
+            elif args.csv:
+                opt_str = " (custom-map)" if args.custom_maps else ""
+                fmt_desc = f"metadata CSV{opt_str}"
+            else:
+                fmt_desc = "metadata (human-readable)"
+        elif args.json:
             fmt_desc = "raw JSON"
         elif args.table:
             opts = ["forward-fill" if args.forward_fill else "sparse"]
@@ -1116,7 +1398,8 @@ def main():
         else:
             fmt_desc = "camonitor"
         print(f"Output Format    : {fmt_desc}", file=sys.stderr)
-        print(f"Data URL         : {data_url}", file=sys.stderr)
+        if not (args.check or args.metadata):
+            print(f"Data URL         : {data_url}", file=sys.stderr)
         if not args.json:
             for pv in args.pvs:
                 print(f"Metadata URL     : {build_metadata_url(args.base_url, pv)}", file=sys.stderr)
@@ -1128,7 +1411,30 @@ def main():
 
     check_server_reachable(args.base_url, verbose=args.verbose)
 
-    if args.json:
+    if args.check:
+        all_ok = process_check_pvs(
+            base_url=args.base_url,
+            pvs=args.pvs,
+            output_file=args.output,
+            verbose=args.verbose
+        )
+        if not all_ok:
+            sys.exit(1)
+    elif args.metadata:
+        all_ok = process_metadata_output(
+            base_url=args.base_url,
+            pvs=args.pvs,
+            output_file=args.output,
+            json_mode=args.json,
+            table_mode=args.table,
+            csv_mode=args.csv,
+            map_key=args.map_key,
+            custom_pv_map=args.custom_pv_map,
+            verbose=args.verbose
+        )
+        if not all_ok:
+            sys.exit(1)
+    elif args.json:
         download_raw_stream(
             url=data_url,
             output_file=args.output,
