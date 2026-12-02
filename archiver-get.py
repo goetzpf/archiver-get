@@ -406,6 +406,14 @@ def parse_arguments():
             "(can be combined with --json, --table, --csv, --map, and --map-key)"
         )
     )
+    mode_group.add_argument(
+        "--find",
+        action="store_true",
+        help=(
+            "Find PVs matching the given regular expression(s) and exit "
+            "(can be combined with --json; non-zero exit code if no PVs match)"
+        )
+    )
     format_group = parser.add_mutually_exclusive_group()
     format_group.add_argument(
         "--json",
@@ -463,7 +471,7 @@ def parse_arguments():
         "pvs",
         metavar="PV",
         nargs="+",
-        help="One or more EPICS Process Variable names"
+        help="One or more EPICS Process Variable names (or regular expressions when --find is used)"
     )
 
     args = parser.parse_args()
@@ -479,6 +487,12 @@ def parse_arguments():
             parser.error("argument --forward-fill is not applicable with --metadata")
         if args.include_initial:
             parser.error("argument --include-initial is not applicable with --metadata")
+
+    if args.find:
+        if args.table or args.csv:
+            parser.error("argument --find cannot be combined with --table or --csv")
+        if args.custom_maps or args.map_key or args.forward_fill or args.include_initial:
+            parser.error("argument --find cannot be combined with table/data formatting options")
 
     if args.custom_maps and not (args.table or args.csv):
         parser.error("argument --map is only allowed with --table or --csv")
@@ -597,6 +611,17 @@ def build_metadata_url(base_url: str, pv: str) -> str:
     """
     clean_base = base_url.rstrip("/")
     return f"{clean_base}/retrieval/bpl/getMetadata?pv={encode_param(pv)}"
+
+
+def build_find_url(base_url: str, regex: str) -> str:
+    """
+    Construct the retrieval/bpl/getMatchingPVs URL from the archiver base_url.
+    Example:
+      https://archiver.bessy.de/BESSY
+      -> https://archiver.bessy.de/BESSY/retrieval/bpl/getMatchingPVs?regex=...
+    """
+    clean_base = base_url.rstrip("/")
+    return f"{clean_base}/retrieval/bpl/getMatchingPVs?regex={encode_param(regex)}"
 
 
 def check_server_reachable(base_url: str, verbose: bool = False):
@@ -870,6 +895,54 @@ def process_check_pvs(
             out_fp.close()
 
     return all_exist
+
+
+def process_find_pvs(
+    base_url: str,
+    patterns: list[str],
+    output_file: str | None,
+    json_mode: bool = False,
+    verbose: bool = False
+) -> bool:
+    """
+    Query the archiver for PVs matching each regular expression in patterns.
+    Each pattern is tested separately.
+    - In default human-readable mode, prints one matching PV per line.
+    - In --json mode, prints the raw JSON list (for a single pattern) or a JSON
+      object mapping each pattern to its list of matching PVs (for multiple patterns).
+    Returns True if at least one matching PV was found across the given pattern(s),
+    or False if no matching PVs were found.
+    """
+    results_by_pattern: dict[str, list[str]] = {}
+    any_found = False
+
+    for pattern in patterns:
+        find_url = build_find_url(base_url, pattern)
+        data = fetch_json(find_url, verbose=verbose)
+        if isinstance(data, list):
+            matches = [str(item) for item in data]
+        else:
+            matches = []
+        results_by_pattern[pattern] = matches
+        if matches:
+            any_found = True
+
+    out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
+    try:
+        if json_mode:
+            if len(patterns) == 1:
+                out_fp.write(json.dumps(results_by_pattern[patterns[0]], indent=2) + "\n")
+            else:
+                out_fp.write(json.dumps(results_by_pattern, indent=2) + "\n")
+        else:
+            for pattern in patterns:
+                for pv in results_by_pattern[pattern]:
+                    out_fp.write(f"{pv}\n")
+    finally:
+        if output_file:
+            out_fp.close()
+
+    return any_found
 
 
 def process_metadata_output(
@@ -1359,12 +1432,17 @@ def main():
 
     if args.verbose or args.dry_run:
         print(f"Base URL         : {args.base_url.rstrip('/')}", file=sys.stderr)
-        print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
-        if not (args.check or args.metadata):
+        if args.find:
+            print(f"Regexes ({len(args.pvs)})      : {' '.join(args.pvs)}", file=sys.stderr)
+        else:
+            print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
+        if not (args.check or args.metadata or args.find):
             print(f"From Date        : {args.from_date}", file=sys.stderr)
             print(f"To Date          : {args.to_date}", file=sys.stderr)
         if args.check:
             fmt_desc = "check PV existence"
+        elif args.find:
+            fmt_desc = "find PVs (raw JSON)" if args.json else "find PVs (human-readable)"
         elif args.metadata:
             if args.json:
                 fmt_desc = "metadata (raw JSON)"
@@ -1398,9 +1476,12 @@ def main():
         else:
             fmt_desc = "camonitor"
         print(f"Output Format    : {fmt_desc}", file=sys.stderr)
-        if not (args.check or args.metadata):
+        if args.find:
+            for pattern in args.pvs:
+                print(f"Find URL         : {build_find_url(args.base_url, pattern)}", file=sys.stderr)
+        elif not (args.check or args.metadata):
             print(f"Data URL         : {data_url}", file=sys.stderr)
-        if not args.json:
+        if not args.json and not args.find:
             for pv in args.pvs:
                 print(f"Metadata URL     : {build_metadata_url(args.base_url, pv)}", file=sys.stderr)
         print(f"Output Target    : {args.output or 'stdout'}", file=sys.stderr)
@@ -1419,6 +1500,16 @@ def main():
             verbose=args.verbose
         )
         if not all_ok:
+            sys.exit(1)
+    elif args.find:
+        any_found = process_find_pvs(
+            base_url=args.base_url,
+            patterns=args.pvs,
+            output_file=args.output,
+            json_mode=args.json,
+            verbose=args.verbose
+        )
+        if not any_found:
             sys.exit(1)
     elif args.metadata:
         all_ok = process_metadata_output(
