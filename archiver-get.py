@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Download PV data from an EPICS Archiver Appliance in JSON or camonitor format.
+Download PV data from an EPICS Archiver Appliance in camonitor (default) or JSON format.
 Uses only the Python Standard Library with strict ISO 8601 validation
 and streaming gzip/deflate decompression.
 """
@@ -221,7 +221,7 @@ def parse_arguments():
         "    --to (anchors end), but not both."
     )
     parser = argparse.ArgumentParser(
-        description="Download PV data from an EPICS Archiver Appliance in JSON or camonitor format.",
+        description="Download PV data from an EPICS Archiver Appliance in camonitor (default) or JSON format.",
         epilog=epilog_text,
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -271,14 +271,14 @@ def parse_arguments():
         )
     )
     parser.add_argument(
-        "--camonitor",
+        "--json",
         action="store_true",
-        help="Format output like the EPICS 'camonitor' tool"
+        help="Return data in raw JSON format instead of the default camonitor format"
     )
     parser.add_argument(
         "--include-initial",
         action="store_true",
-        help="In --camonitor mode, include the initial Archiver sample prior to --from"
+        help="In camonitor mode (default), include the initial Archiver sample prior to --from"
     )
     parser.add_argument(
         "-v", "--verbose",
@@ -705,9 +705,9 @@ def main():
         print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
         print(f"From Date        : {args.from_date}", file=sys.stderr)
         print(f"To Date          : {args.to_date}", file=sys.stderr)
-        print(f"Output Format    : {'camonitor' if args.camonitor else 'raw JSON'}", file=sys.stderr)
+        print(f"Output Format    : {'raw JSON' if args.json else 'camonitor'}", file=sys.stderr)
         print(f"Data URL         : {data_url}", file=sys.stderr)
-        if args.camonitor:
+        if not args.json:
             for pv in args.pvs:
                 print(f"Metadata URL     : {build_metadata_url(args.base_url, pv)}", file=sys.stderr)
         print(f"Output Target    : {args.output or 'stdout'}", file=sys.stderr)
@@ -718,19 +718,19 @@ def main():
 
     check_server_reachable(args.base_url, verbose=args.verbose)
 
-    if args.camonitor:
+    if args.json:
+        download_raw_stream(
+            url=data_url,
+            output_file=args.output,
+            verbose=args.verbose
+        )
+    else:
         process_camonitor_output(
             base_url=args.base_url,
             data_url=data_url,
             output_file=args.output,
             from_epoch=args.from_epoch,
             include_initial=args.include_initial,
-            verbose=args.verbose
-        )
-    else:
-        download_raw_stream(
-            url=data_url,
-            output_file=args.output,
             verbose=args.verbose
         )
 
