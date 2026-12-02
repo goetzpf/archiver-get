@@ -17,7 +17,14 @@ import urllib.parse
 import urllib.request
 import zlib
 
-DEFAULT_BASE_URL = "https://archiver.bessy.de/BESSY"
+FACILITY_URLS = {
+    "BESSY": "https://archiver.bessy.de/BESSY",
+    "FASTZC": "https://archiver.bessy.de/FASTZC",
+    "MLS": "https://archiver.bessy.de/MLS",
+    "bERLinPro": "http://archiver.bessy.de/BPRO",
+}
+
+DEFAULT_BASE_URL = FACILITY_URLS["BESSY"]
 DATA_ENDPOINT = "getData.json"
 DATA_ENDPOINT_PVS = "getDataForPVs.json"
 CHUNK_SIZE = 64 * 1024  # 64 KB chunks for memory-efficient streaming
@@ -225,8 +232,18 @@ def parse_arguments():
     )
     parser.add_argument(
         "-b", "--base-url",
-        default=DEFAULT_BASE_URL,
+        default=None,
         help=f"Specify archiver base URL (default: {DEFAULT_BASE_URL})"
+    )
+    facilities_list_str = ", ".join(FACILITY_URLS.keys())
+    parser.add_argument(
+        "-f", "--facility",
+        default=None,
+        help=(
+            f"Specify facility to set the archiver base URL. "
+            f"Known facilities: {facilities_list_str} "
+            f"(case is ignored, e.g. upper or lower case)."
+        )
     )
     parser.add_argument(
         "-s", "--from",
@@ -282,6 +299,21 @@ def parse_arguments():
     )
 
     args = parser.parse_args()
+
+    if args.facility is not None and args.base_url is not None:
+        parser.error("argument --facility/-f: not allowed with argument --base-url/-b")
+
+    if args.facility is not None:
+        facility_lookup = {k.lower(): v for k, v in FACILITY_URLS.items()}
+        facility_key = args.facility.strip().lower()
+        if facility_key not in facility_lookup:
+            parser.error(
+                f"Unknown facility '{args.facility}'. "
+                f"Known facilities are: {facilities_list_str} (case-insensitive)."
+            )
+        args.base_url = facility_lookup[facility_key]
+    elif args.base_url is None:
+        args.base_url = DEFAULT_BASE_URL
 
     if args.from_date and args.to_date and args.date_range:
         parser.error("Cannot specify --from, --to, and --range simultaneously.")
