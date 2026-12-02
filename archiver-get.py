@@ -6,6 +6,9 @@ Uses only the Python Standard Library with strict ISO 8601 validation
 and streaming gzip/deflate decompression.
 """
 
+# pylint: disable= too-many-lines
+# pylint: disable= invalid-name
+
 import argparse
 from datetime import datetime, timedelta, timezone
 import gzip
@@ -235,7 +238,8 @@ def parse_custom_mappings(
             dst = dst.strip()
             if not src or not dst:
                 parser.error(
-                    f"Invalid --map entry '{item_str}'. Both name and abbreviation must be non-empty."
+                    f"Invalid --map entry '{item_str}'. Both name and "
+                    f"abbreviation must be non-empty."
                 )
 
             src_upper = src.upper()
@@ -267,6 +271,8 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
     Returns (normalized_date_str, parsed_datetime_obj).
     Aborts the program with an error message if invalid.
     """
+    # pylint: disable= too-many-locals
+
     normalized = urllib.parse.unquote(date_str.strip())
 
     match = ISO8601_REGEX.match(normalized)
@@ -328,6 +334,9 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
 
 
 def parse_arguments():
+    """argument parser."""
+    # pylint: disable= too-many-branches
+    # pylint: disable= too-many-statements
     epilog_text = (
         "Time range defaults and rules:\n"
         "  - If none of --from, --to, or --range is given, fetches the last 1 hour from now.\n"
@@ -387,8 +396,9 @@ def parse_arguments():
         "-r", "--range",
         dest="date_range",
         help=(
-            "Specify date range either as 'FROM,TO' or as a duration '<NUMBER><UNIT>' "
-            "(s=seconds, m=minutes, h=hours, d=days, w=weeks, M=months [30 days]; e.g. 10m, 2h, 1M). "
+            "Specify date range either as 'FROM,TO' or as a duration "
+            "'<NUMBER><UNIT>' (s=seconds, m=minutes, h=hours, d=days, "
+            "w=weeks, M=months [30 days]; e.g. 10m, 2h, 1M). "
             "Anchors to 'now' unless --from or --to is specified."
         )
     )
@@ -396,7 +406,8 @@ def parse_arguments():
     mode_group.add_argument(
         "--check",
         action="store_true",
-        help="Check if all provided PVs exist in the archiver and exit (non-zero exit code if any PV is missing)"
+        help="Check if all provided PVs exist in the archiver and exit "
+             "(non-zero exit code if any PV is missing)"
     )
     mode_group.add_argument(
         "--metadata",
@@ -436,25 +447,29 @@ def parse_arguments():
         action="append",
         metavar="MAPPING",
         help=(
-            "In --table or --csv mode, specify custom abbreviations for PV column headers, "
-            "alarm statuses/severities, or 'disconnected' in the form "
-            "'PV1->COL1,PV2->COL2,TIMEOUT->TMO,disconnected->DISC'. Can be specified multiple times."
+            "In --table or --csv mode, specify custom abbreviations for PV "
+            "column headers, alarm statuses/severities, or 'disconnected' in "
+            "the form 'PV1->COL1,PV2->COL2,TIMEOUT->TMO,disconnected->DISC'. "
+            "Can be specified multiple times."
         )
     )
     parser.add_argument(
         "--map-key",
         action="store_true",
-        help="In --table mode, abbreviate PV column headers and status/alarm flags and print a legend below"
+        help="In --table mode, abbreviate PV column headers and status/alarm "
+             "flags and print a legend below"
     )
     parser.add_argument(
         "--forward-fill",
         action="store_true",
-        help="In --table or --csv mode, fill missing cells with the most recent known value of each PV"
+        help="In --table or --csv mode, fill missing cells with the most "
+             "recent known value of each PV"
     )
     parser.add_argument(
         "--include-initial",
         action="store_true",
-        help="In camonitor, table, or csv mode, include the initial Archiver sample prior to --from"
+        help="In camonitor, table, or csv mode, include the initial "
+             "Archiver sample prior to --from"
     )
     parser.add_argument(
         "-v", "--verbose",
@@ -641,6 +656,7 @@ def check_server_reachable(base_url: str, verbose: bool = False):
         headers={"User-Agent": "EPICS-Archiver-Python-Client/1.0"},
         method="HEAD"
     )
+    # pylint: disable= broad-except
     try:
         with urllib.request.urlopen(req, timeout=REACHABILITY_TIMEOUT) as response:
             if verbose:
@@ -665,12 +681,14 @@ def check_server_reachable(base_url: str, verbose: bool = False):
 
 class DeflateStream:
     """Minimal file-like wrapper to stream-decompress 'deflate' HTTP responses."""
+    # pylint: disable= too-few-public-methods
     def __init__(self, fp):
         self.fp = fp
         self.decompressor = zlib.decompressobj(32 + zlib.MAX_WBITS)
         self.eof = False
 
     def read(self, size=-1):
+        """Read data."""
         if self.eof:
             return b""
         while True:
@@ -694,6 +712,7 @@ def open_url_stream(url: str, verbose: bool = False):
         "User-Agent": "EPICS-Archiver-Python-Client/1.0"
     }
     req = urllib.request.Request(url, headers=headers, method="GET")
+    # pylint: disable= consider-using-with
     response = urllib.request.urlopen(req)
     content_encoding = response.info().get("Content-Encoding", "").lower()
 
@@ -758,6 +777,7 @@ def fetch_pv_metadata(base_url: str, pv: str, verbose: bool = False) -> dict:
     return an empty dict gracefully so data formatting can still proceed.
     """
     meta_url = build_metadata_url(base_url, pv)
+    # pylint: disable= broad-except
     try:
         response, stream = open_url_stream(meta_url, verbose=verbose)
         with response:
@@ -804,7 +824,8 @@ def is_metadata_timestamp_key(key: str) -> bool:
     key_lower = key.lower()
     if key_lower in METADATA_TIMESTAMP_KEYS:
         return True
-    if key_lower.endswith("time") or key_lower.endswith("epsecs") or key_lower.endswith("timestamp"):
+    if key_lower.endswith("time") or key_lower.endswith("epsecs") or \
+       key_lower.endswith("timestamp"):
         return True
     return False
 
@@ -883,6 +904,7 @@ def process_check_pvs(
     all_exist = True
     metadata_cache: dict[str, dict] = {}
 
+    # pylint: disable= consider-using-with
     out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
     try:
         for pv in pvs:
@@ -931,6 +953,7 @@ def process_find_pvs(
         if matches:
             any_found = True
 
+    # pylint: disable= consider-using-with
     out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
     try:
         if json_mode:
@@ -968,6 +991,11 @@ def process_metadata_output(
       3. Default human-readable mode: section per PV with formatted timestamps.
     Returns True if all PVs were found, False if any PV was not found.
     """
+    # pylint: disable= too-many-arguments
+    # pylint: disable= too-many-positional-arguments
+    # pylint: disable= too-many-statements
+    # pylint: disable= too-many-locals
+    # pylint: disable= too-many-branches
     metadata_by_pv: dict[str, dict] = {}
     all_exist = True
 
@@ -977,7 +1005,11 @@ def process_metadata_output(
         if not metadata_by_pv[pv]:
             all_exist = False
 
-    out_fp = open(output_file, "w", encoding="utf-8", newline="" if csv_mode else None) if output_file else sys.stdout
+    # pylint: disable= consider-using-with
+    out_fp = open(output_file, "w", encoding="utf-8",
+                  newline="" if csv_mode else None) if output_file \
+                                                    else sys.stdout
+    # pylint: disable= too-many-nested-blocks
     try:
         if json_mode:
             if len(pvs) == 1:
@@ -1014,10 +1046,12 @@ def process_metadata_output(
             rows: list[list[str]] = []
             if not ordered_keys and not all_exist:
                 # No metadata fields at all (all PVs missing): show a status row
-                rows.append(["status"] + ["OK" if metadata_by_pv[pv] else "NOT FOUND" for pv in pvs])
+                rows.append(["status"] + ["OK" if metadata_by_pv[pv] \
+                                          else "NOT FOUND" for pv in pvs])
             else:
                 if not all_exist:
-                    rows.append(["status"] + ["OK" if metadata_by_pv[pv] else "NOT FOUND" for pv in pvs])
+                    rows.append(["status"] + ["OK" if metadata_by_pv[pv] \
+                                              else "NOT FOUND" for pv in pvs])
                 for key in ordered_keys:
                     row_cells: list[str] = [key]
                     for pv in pvs:
@@ -1105,6 +1139,8 @@ def format_alarm(
     Return the EPICS alarm string (e.g. 'TIMEOUT INVALID') if status or severity
     is non-zero, or empty string if NO_ALARM. Supports custom --map and --map-key abbreviations.
     """
+    # pylint: disable= too-many-positional-arguments
+    # pylint: disable= too-many-arguments
     if severity == 0 and status == 0:
         return ""
 
@@ -1162,6 +1198,11 @@ def collect_archiver_events(
       (secs, nanos, event_type_order, pv_name, formatted_cell_text)
     where event_type_order is 0 for disconnected and 1 for value events.
     """
+    # pylint: disable= too-many-positional-arguments
+    # pylint: disable= too-many-arguments
+    # pylint: disable= too-many-branches
+    # pylint: disable= too-many-locals
+    # pylint: disable= too-many-statements
     payload = fetch_json(data_url, verbose=verbose)
     if not isinstance(payload, list):
         print("Error: Unexpected JSON structure from archiver (expected a list).", file=sys.stderr)
@@ -1254,6 +1295,8 @@ def process_camonitor_output(
     Fetch archive events, filter and sort chronologically (and by PV name on
     identical timestamps), and output lines formatted like EPICS camonitor.
     """
+    # pylint: disable= too-many-arguments
+    # pylint: disable= too-many-positional-arguments
     events, _ = collect_archiver_events(
         base_url=base_url,
         data_url=data_url,
@@ -1272,6 +1315,7 @@ def process_camonitor_output(
     # then alphabetically by pv_name when timestamps are identical.
     events.sort(key=lambda e: (e[0], e[1], e[2], e[3]))
 
+    # pylint: disable= consider-using-with
     out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
     try:
         for secs, nanos, _, pv_name, rhs in events:
@@ -1305,6 +1349,11 @@ def process_tabular_output(
     Supports sparse (default) or forward-fill mode, and outputs either a human-readable
     aligned table (with optional --map-key legend) or a semicolon-delimited CSV.
     """
+    # pylint: disable= too-many-statements
+    # pylint: disable= too-many-arguments
+    # pylint: disable= too-many-positional-arguments
+    # pylint: disable= too-many-branches
+    # pylint: disable= too-many-locals
     abbreviate = map_key and not csv_mode
     events, used_abbrevs = collect_archiver_events(
         base_url=base_url,
@@ -1384,6 +1433,7 @@ def process_tabular_output(
 
     headers = ["time"] + pv_headers
 
+    # pylint: disable= consider-using-with
     out_fp = open(output_file, "w", encoding="utf-8", newline="") if output_file else sys.stdout
     try:
         if csv_mode:
@@ -1424,6 +1474,9 @@ def process_tabular_output(
 
 
 def main():
+    """main."""
+    # pylint: disable= too-many-statements
+    # pylint: disable= too-many-branches
     args = parse_arguments()
 
     data_url = build_data_url(
@@ -1482,12 +1535,16 @@ def main():
         print(f"Output Format    : {fmt_desc}", file=sys.stderr)
         if args.find:
             for pattern in args.pvs:
-                print(f"Find URL         : {build_find_url(args.base_url, pattern)}", file=sys.stderr)
+                print(f"Find URL         : "
+                      f"{build_find_url(args.base_url, pattern)}",
+                      file=sys.stderr)
         elif not (args.check or args.metadata):
             print(f"Data URL         : {data_url}", file=sys.stderr)
         if not args.json and not args.find:
             for pv in args.pvs:
-                print(f"Metadata URL     : {build_metadata_url(args.base_url, pv)}", file=sys.stderr)
+                print(f"Metadata URL     : "
+                      f"{build_metadata_url(args.base_url, pv)}",
+                      file=sys.stderr)
         print(f"Output Target    : {args.output or 'stdout'}", file=sys.stderr)
 
     if args.dry_run:
