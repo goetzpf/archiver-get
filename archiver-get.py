@@ -4,6 +4,7 @@ Download PV data from an EPICS Archiver Appliance in camonitor (default),
 human-readable table, CSV, or raw JSON format.
 Uses only the Python Standard Library with strict ISO 8601 validation
 and streaming gzip decompression.
+Without --base-url, archiver URLs are read from $HOME/.archiver-get.json.
 """
 
 # pylint: disable= too-many-lines
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 import gzip
 import csv
 import json
+from pathlib import Path
 import re
 import shutil
 import sys
@@ -25,14 +27,16 @@ import io
 from typing import Any, Iterator
 from contextlib import contextmanager
 
-FACILITY_URLS = {
+CONFIG_FILE_PATH = Path.home() / ".archiver-get.json"
+
+HZB_FACILITY_URLS = {
     "BESSY": "https://archiver.bessy.de/BESSY",
     "FASTZC": "https://archiver.bessy.de/FASTZC",
     "MLS": "https://archiver.bessy.de/MLS",
     "bERLinPro": "http://archiver.bessy.de/BPRO",
 }
+HZB_DEFAULT_BASE_URL = HZB_FACILITY_URLS["BESSY"]
 
-DEFAULT_BASE_URL = FACILITY_URLS["BESSY"]
 DATA_ENDPOINT_PVS = "retrieval/data/getDataForPVs.json"
 DATA_ENDPOINT_META = "retrieval/bpl/getMetadata"
 DATA_ENDPOINT_FIND = "retrieval/bpl/getMatchingPVs"
@@ -158,6 +162,75 @@ METADATA_TIMESTAMP_KEYS = {
     "lastrotateiontime",
     "lastrotationtime",
 }
+
+
+def load_config_file(config_path: Path = CONFIG_FILE_PATH) -> tuple[dict[str, str], str]:
+    """
+    Load FACILITY_URLS and DEFAULT_BASE_URL from $HOME/.archiver-get.json.
+    Aborts with an error message if the file does not exist or is invalid.
+    """
+    if not config_path.is_file():
+        print(
+            f"Error: Without --base-url, the configuration file '{config_path}' is needed.\n"
+            f"You can create it using: { Path(sys.argv[0]).name } make-config <URL|HZB>",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    try:
+        with open(config_path, "r", encoding="utf-8") as fp:
+            data = json.load(fp)
+    except (OSError, json.JSONDecodeError) as e:
+        print(
+            f"Error: Failed to read configuration file '{config_path}': {e}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    if not isinstance(data, dict):
+        print(
+            f"Error: Invalid configuration format in '{config_path}' (expected a JSON object).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    facility_urls = data.get("FACILITY_URLS")
+    default_base_url = data.get("DEFAULT_BASE_URL")
+
+    if not isinstance(facility_urls, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
+        for k, v in facility_urls.items()
+    ):
+        print(
+            f"Error: Invalid or missing 'FACILITY_URLS' in '{config_path}'.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    if not isinstance(default_base_url, str) or not default_base_url.strip():
+        print(
+            f"Error: Invalid or missing 'DEFAULT_BASE_URL' in '{config_path}'.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    return facility_urls, default_base_url
+
+
+def build_config_payload(arg: str) -> dict[str, Any]:
+    """
+    Build the JSON configuration dictionary for 'make-config'.
+    If arg is 'HZB', use the HZB facility URLs preset; otherwise treat arg as a URL.
+    """
+    cleaned = arg.strip()
+    if cleaned == "HZB":
+        facility_urls = dict(HZB_FACILITY_URLS)
+        default_base_url = HZB_DEFAULT_BASE_URL
+    else:
+        facility_urls = {"default": cleaned}
+        default_base_url = facility_urls["default"]
+
+    return {"FACILITY_URLS": facility_urls, "DEFAULT_BASE_URL": default_base_url}
 
 def format_tz_offset(td: timedelta) -> str:
     """
@@ -344,13 +417,19 @@ def parse_arguments():
     # pylint: disable= too-many-statements
     epilog_text = (
         "Commands:\n"
-        "  get    Fetch archiver data for the specified PV(s)\n"
-        "  check  Check if all provided PVs exist in the archiver and exit\n"
-        "         (non-zero exit code if any PV is missing)\n"
-        "  meta   Fetch and print metadata for all provided PVs without downloading\n"
-        "         archive data (can be combined with --json, --table, --csv, --map, --map-key)\n"
-        "  find   Find PVs matching the given regular expression(s) and exit\n"
-        "         (can be combined with --json; non-zero exit code if no PVs match)\n\n"
+        "  get          Fetch archiver data for the specified PV(s)\n"
+        "  check        Check if all provided PVs exist in the archiver and exit\n"
+        "               (non-zero exit code if any PV is missing)\n"
+        "  meta         Fetch and print metadata for all provided PVs without downloading\n"
+        "               archive data (can be combined with --json, --table, --csv, --map, "
+                        "--map-key)\n"
+        "  find         Find PVs matching the given regular expression(s) and exit\n"
+        "               (can be combined with --json; non-zero exit code if no PVs match)\n"
+        "  make-config  Create $HOME/.archiver-get.json taking either 'HZB' or a base URL\n\n"
+        "Configuration:\n"
+        "  Without --base-url, the program reads its URLs (FACILITY_URLS and\n"
+        "  DEFAULT_BASE_URL) from $HOME/.archiver-get.json.\n"
+        "  Use 'make-config HZB' or 'make-config <URL>' to create this file.\n\n"
         "Time range defaults and rules:\n"
         "  - If none of --from, --to, or --range is given, fetches the last 1 hour from now.\n"
         "  - If only --from is given, fetches 1 day starting at --from.\n"
@@ -364,7 +443,8 @@ def parse_arguments():
     parser = argparse.ArgumentParser(
         description=(
             "Download PV data from an EPICS Archiver Appliance in camonitor (default), "
-            "table, CSV, or JSON format."
+            "table, CSV, or JSON format. Without --base-url, archiver URLs are read "
+            "from $HOME/.archiver-get.json."
         ),
         epilog=epilog_text,
         formatter_class=argparse.RawDescriptionHelpFormatter
@@ -377,16 +457,18 @@ def parse_arguments():
     parser.add_argument(
         "-b", "--base-url",
         default=None,
-        help=f"Specify archiver base URL (default: {DEFAULT_BASE_URL})"
+        help=(
+            "Specify archiver base URL directly (if not given, URLs are read "
+            "from $HOME/.archiver-get.json)"
+        )
     )
-    facilities_list_str = ", ".join(FACILITY_URLS.keys())
     parser.add_argument(
         "-f", "--facility",
         default=None,
         help=(
-            f"Specify facility to set the archiver base URL. "
-            f"Known facilities: {facilities_list_str} "
-            f"(case is ignored, e.g. upper or lower case)."
+            "Specify facility from $HOME/.archiver-get.json to set the archiver "
+            "base URL (case is ignored, e.g. upper or lower case). "
+            "Cannot be combined with --base-url."
         )
     )
     parser.add_argument(
@@ -475,19 +557,23 @@ def parse_arguments():
     parser.add_argument(
         "command",
         metavar="COMMAND",
-        choices=("get", "check", "meta", "find"),
+        choices=("get", "check", "meta", "find", "make-config"),
         help=(
             "Action to perform: 'get' (fetch PV archive data), "
             "'check' (check if PVs exist), "
             "'meta' (fetch PV metadata), or "
-            "'find' (find PVs matching regex)"
+            "'find' (find PVs matching regex), or "
+            "'make-config' (create $HOME/.archiver-get.json with <URL> or 'HZB')"
         )
     )
     parser.add_argument(
         "pvs",
         metavar="PV",
         nargs="+",
-        help="One or more EPICS Process Variable names (or regular expressions when 'find' is used)"
+        help=(
+            "One or more EPICS Process Variable names (or regular expressions when "
+            "'find' is used, or a single argument '<URL>|HZB' when 'make-config' is used)"
+        )
     )
 
     args = parser.parse_args()
@@ -495,6 +581,29 @@ def parse_arguments():
     args.check = args.command == "check"
     args.metadata = args.command == "meta"
     args.find = args.command == "find"
+    args.make_config = args.command == "make-config"
+
+    if args.facility is not None and args.base_url is not None:
+        print("Error: --base-url overrides --facility.", file=sys.stderr)
+        sys.exit(1)
+
+    if args.make_config:
+        if len(args.pvs) != 1:
+            parser.error("command 'make-config' requires exactly one argument: <URL> or 'HZB'")
+        if args.base_url is not None or args.facility is not None:
+            parser.error("command 'make-config' cannot be combined with --base-url or --facility")
+        if args.from_date or args.to_date or args.date_range:
+            parser.error("command 'make-config' cannot be combined with --from, --to, or --range")
+        if args.json or args.table or args.csv:
+            parser.error("command 'make-config' cannot be combined with --json, --table, or --csv")
+        if args.custom_maps or args.map_key or args.forward_fill or args.include_initial:
+            parser.error(
+                "command 'make-config' cannot be combined with table/data formatting options"
+            )
+        if args.output is not None:
+            parser.error("command 'make-config' cannot be combined with --output")
+        args.config_arg = args.pvs[0]
+        return args
 
     if args.check:
         if args.json or args.table or args.csv:
@@ -530,20 +639,21 @@ def parse_arguments():
         args.custom_disc_abbrev,
     ) = parse_custom_mappings(args.custom_maps, parser)
 
-    if args.facility is not None and args.base_url is not None:
-        parser.error("argument --facility/-f: not allowed with argument --base-url/-b")
-
-    if args.facility is not None:
-        facility_lookup = {k.lower(): v for k, v in FACILITY_URLS.items()}
-        facility_key = args.facility.strip().lower()
-        if facility_key not in facility_lookup:
-            parser.error(
-                f"Unknown facility '{args.facility}'. "
-                f"Known facilities are: {facilities_list_str} (case-insensitive)."
-            )
-        args.base_url = facility_lookup[facility_key]
-    elif args.base_url is None:
-        args.base_url = DEFAULT_BASE_URL
+    if args.base_url is None:
+        facility_urls, default_base_url = load_config_file(CONFIG_FILE_PATH)
+        if args.facility is not None:
+            facility_lookup = {k.lower(): v for k, v in facility_urls.items()}
+            facility_key = args.facility.strip().lower()
+            if facility_key not in facility_lookup:
+                facilities_list_str = ", ".join(facility_urls.keys())
+                parser.error(
+                    f"Unknown facility '{args.facility}'. "
+                    f"Known facilities in {CONFIG_FILE_PATH} are: "
+                    f"{facilities_list_str} (case-insensitive)."
+                )
+            args.base_url = facility_lookup[facility_key]
+        else:
+            args.base_url = default_base_url
 
     if args.from_date and args.to_date and args.date_range:
         parser.error("Cannot specify --from, --to, and --range simultaneously.")
@@ -1457,6 +1567,30 @@ def main():
     # pylint: disable= too-many-statements
     # pylint: disable= too-many-branches
     args = parse_arguments()
+
+    if args.make_config:
+        config_payload = build_config_payload(args.config_arg)
+        config_json = json.dumps(config_payload, indent=2) + "\n"
+        if args.verbose or args.dry_run:
+            print(f"Command          : {args.command}", file=sys.stderr)
+            print(f"Config Argument  : {args.config_arg}", file=sys.stderr)
+            print(f"Config File      : {CONFIG_FILE_PATH}", file=sys.stderr)
+            print(f"Config Content   :\n{config_json.rstrip()}", file=sys.stderr)
+        if args.dry_run:
+            print("Dry run enabled. Exiting without writing config file.", file=sys.stderr)
+            sys.exit(0)
+        try:
+            with open(CONFIG_FILE_PATH, "w", encoding="utf-8") as fp:
+                fp.write(config_json)
+        except OSError as e:
+            print(
+                f"Error: Failed to write configuration file '{CONFIG_FILE_PATH}': {e}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if args.verbose:
+            print(f"Success: Configuration written to '{CONFIG_FILE_PATH}'.", file=sys.stderr)
+        sys.exit(0)
 
     data_url = build_data_url(
         base_url=args.base_url,
