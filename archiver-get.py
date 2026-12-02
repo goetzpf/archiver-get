@@ -33,6 +33,21 @@ ISO8601_REGEX = re.compile(
     r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?$"
 )
 
+# Duration Regex for --range: positive integer followed by unit (s, m, h, d, w, M)
+DURATION_REGEX = re.compile(r"^\s*(?P<value>\d+)\s*(?P<unit>[smhdwM])\s*$")
+
+DURATION_UNITS_SECONDS = {
+    "s": 1,
+    "m": 60,
+    "h": 3600,
+    "d": 86400,
+    "w": 7 * 86400,
+    "M": 30 * 86400,  # 1M = 30 days
+}
+
+DEFAULT_NO_ARGS_DELTA = timedelta(hours=1)
+DEFAULT_SINGLE_ANCHOR_DELTA = timedelta(days=1)
+
 # Standard EPICS Alarm Severity strings (from EPICS Base alarm.h)
 EPICS_SEVERITIES = {
     0: "NO_ALARM",
@@ -81,6 +96,39 @@ def format_tz_offset(td: timedelta) -> str:
     if minutes == 0:
         return f"{sign}{hours:02d}"
     return f"{sign}{hours:02d}:{minutes:02d}"
+
+
+def format_archiver_datetime(dt: datetime) -> str:
+    """
+    Format a timezone-aware datetime object to the strict ISO 8601 format
+    expected by the EPICS Archiver (seconds resolution + timezone offset,
+    e.g., '2019-01-31T08:00:00+02').
+    """
+    dt_sec = dt.replace(microsecond=0)
+    offset = dt_sec.utcoffset()
+    if offset is None:
+        local_dt = dt_sec.astimezone()
+        offset = local_dt.utcoffset() or timedelta(0)
+    tz_str = format_tz_offset(offset)
+    return f"{dt_sec.strftime('%Y-%m-%dT%H:%M:%S')}{tz_str}"
+
+
+def parse_duration(range_str: str, parser: argparse.ArgumentParser) -> timedelta:
+    """
+    Parse a duration string in the form '<NUMBER><UNIT>' where UNIT is one of:
+    s (seconds), m (minutes), h (hours), d (days), w (weeks), M (months = 30 days).
+    """
+    match = DURATION_REGEX.match(range_str)
+    if not match:
+        parser.error(
+            f"Invalid --range value '{range_str}'. Expected duration '<NUMBER><UNIT>' "
+            "(units: s, m, h, d, w, M; e.g. '10m', '2h', '1M') or 'FROM,TO'."
+        )
+    value = int(match.group("value"))
+    if value <= 0:
+        parser.error(f"Invalid --range duration '{range_str}': number must be greater than 0.")
+    unit = match.group("unit")
+    return timedelta(seconds=value * DURATION_UNITS_SECONDS[unit])
 
 
 def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime]:
@@ -153,8 +201,21 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
 
 
 def parse_arguments():
+    epilog_text = (
+        "Time range defaults and rules:\n"
+        "  - If none of --from, --to, or --range is given, fetches the last 1 hour from now.\n"
+        "  - If only --from is given, fetches 1 day starting at --from.\n"
+        "  - If only --to is given, fetches 1 day ending at --to.\n"
+        "  - --range accepts either 'FROM,TO' timestamps or a duration '<NUMBER><UNIT>'\n"
+        "    with units: s (seconds), m (minutes), h (hours), d (days), w (weeks),\n"
+        "    M (months, where 1M = 30 days). Examples: 45s, 10m, 2h, 3d, 2w, 1M.\n"
+        "  - Duration --range can be combined with either --from (anchors start) or\n"
+        "    --to (anchors end), but not both."
+    )
     parser = argparse.ArgumentParser(
-        description="Download PV data from an EPICS Archiver Appliance in JSON or camonitor format."
+        description="Download PV data from an EPICS Archiver Appliance in JSON or camonitor format.",
+        epilog=epilog_text,
+        formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
         "-o", "--output",
@@ -169,17 +230,27 @@ def parse_arguments():
     parser.add_argument(
         "-s", "--from",
         dest="from_date",
-        help="Start date in ISO 8601 format (e.g. 2019-01-31T08:00:00+02)"
+        help=(
+            "Start date in ISO 8601 format (e.g. 2019-01-31T08:00:00+02). "
+            "If given alone without --to or --range, defaults to a 1-day range starting at --from."
+        )
     )
     parser.add_argument(
         "-e", "--to",
         dest="to_date",
-        help="End date in ISO 8601 format (e.g. 2019-01-31T08:01:00+02)"
+        help=(
+            "End date in ISO 8601 format (e.g. 2019-01-31T08:01:00+02). "
+            "If given alone without --from or --range, defaults to a 1-day range ending at --to."
+        )
     )
     parser.add_argument(
         "-r", "--range",
         dest="date_range",
-        help="Specify date range as comma-separated pair: FROM,TO"
+        help=(
+            "Specify date range either as 'FROM,TO' or as a duration '<NUMBER><UNIT>' "
+            "(s=seconds, m=minutes, h=hours, d=days, w=weeks, M=months [30 days]; e.g. 10m, 2h, 1M). "
+            "Anchors to 'now' unless --from or --to is specified."
+        )
     )
     parser.add_argument(
         "--camonitor",
@@ -211,20 +282,45 @@ def parse_arguments():
 
     args = parser.parse_args()
 
+    if args.from_date and args.to_date and args.date_range:
+        parser.error("Cannot specify --from, --to, and --range simultaneously.")
+
+    duration_delta = None
     if args.date_range:
-        parts = args.date_range.split(",", 1)
-        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
-            parser.error("Invalid --range format. Expected 'FROM,TO'.")
-        args.from_date, args.to_date = parts[0].strip(), parts[1].strip()
+        if "," in args.date_range:
+            if args.from_date or args.to_date:
+                parser.error("Cannot combine 'FROM,TO' --range format with --from or --to.")
+            parts = args.date_range.split(",", 1)
+            if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+                parser.error("Invalid --range format. Expected 'FROM,TO' or '<NUMBER><UNIT>'.")
+            args.from_date, args.to_date = parts[0].strip(), parts[1].strip()
+        else:
+            duration_delta = parse_duration(args.date_range, parser)
 
-    if not args.from_date or not args.to_date:
-        parser.error(
-            "You must specify both start and end dates "
-            "(using --from and --to, or --range)."
-        )
-
-    args.from_date, from_dt = validate_iso8601_date(args.from_date, "--from")
-    args.to_date, to_dt = validate_iso8601_date(args.to_date, "--to")
+    if args.from_date and args.to_date:
+        # Both --from and --to explicitly provided (or unpacked from --range FROM,TO)
+        args.from_date, from_dt = validate_iso8601_date(args.from_date, "--from")
+        args.to_date, to_dt = validate_iso8601_date(args.to_date, "--to")
+    elif args.from_date:
+        # Anchored at --from: use --range duration if given, else 1 day
+        args.from_date, from_dt = validate_iso8601_date(args.from_date, "--from")
+        delta = duration_delta if duration_delta is not None else DEFAULT_SINGLE_ANCHOR_DELTA
+        to_dt = from_dt + delta
+        args.to_date = format_archiver_datetime(to_dt)
+    elif args.to_date:
+        # Anchored at --to: use --range duration if given, else 1 day
+        args.to_date, to_dt = validate_iso8601_date(args.to_date, "--to")
+        delta = duration_delta if duration_delta is not None else DEFAULT_SINGLE_ANCHOR_DELTA
+        from_dt = to_dt - delta
+        args.from_date = format_archiver_datetime(from_dt)
+    else:
+        # Neither --from nor --to given: anchor end at local 'now' (seconds resolution)
+        now_dt = datetime.now().astimezone().replace(microsecond=0)
+        delta = duration_delta if duration_delta is not None else DEFAULT_NO_ARGS_DELTA
+        to_dt = now_dt
+        from_dt = to_dt - delta
+        args.from_date = format_archiver_datetime(from_dt)
+        args.to_date = format_archiver_datetime(to_dt)
 
     # Both from_dt and to_dt are now guaranteed to be timezone-aware
     if from_dt > to_dt:
