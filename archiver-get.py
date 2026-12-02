@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Download PV data from an EPICS Archiver Appliance in JSON format.
+Download PV data from an EPICS Archiver Appliance in JSON or camonitor format.
 Uses only the Python Standard Library with strict ISO 8601 validation
 and streaming gzip/deflate decompression.
 """
@@ -8,6 +8,7 @@ and streaming gzip/deflate decompression.
 import argparse
 from datetime import datetime, timedelta, timezone
 import gzip
+import json
 import re
 import shutil
 import sys
@@ -17,7 +18,8 @@ import urllib.request
 import zlib
 
 DEFAULT_BASE_URL = "https://archiver.bessy.de/BESSY/retrieval/data"
-ENDPOINT = "getData.json"
+DATA_ENDPOINT = "getData.json"
+DATA_ENDPOINT_PVS = "getDataForPVs.json"
 CHUNK_SIZE = 64 * 1024  # 64 KB chunks for memory-efficient streaming
 
 # Strict ISO 8601 Regex enforcing:
@@ -31,15 +33,65 @@ ISO8601_REGEX = re.compile(
     r"(?P<tz>Z|[+-]\d{2}(?::?\d{2})?)?$"
 )
 
+# Standard EPICS Alarm Severity strings (from EPICS Base alarm.h)
+EPICS_SEVERITIES = {
+    0: "NO_ALARM",
+    1: "MINOR",
+    2: "MAJOR",
+    3: "INVALID",
+}
+
+# Standard EPICS Alarm Status strings (from EPICS Base alarm.h)
+EPICS_STATUSES = {
+    0: "NO_ALARM",
+    1: "READ",
+    2: "WRITE",
+    3: "HIHI",
+    4: "HIGH",
+    5: "LOLO",
+    6: "LOW",
+    7: "STATE",
+    8: "COS",
+    9: "COMM",
+    10: "TIMEOUT",
+    11: "HWLIMIT",
+    12: "CALC",
+    13: "SCAN",
+    14: "LINK",
+    15: "SOFT",
+    16: "BAD_SUB",
+    17: "UDF",
+    18: "DISABLE",
+    19: "SIMM",
+    20: "READ_ACCESS",
+    21: "WRITE_ACCESS",
+}
+
+
+def format_tz_offset(td: timedelta) -> str:
+    """
+    Format a timezone timedelta as '+HH' / '-HH' (if minutes == 0, matching
+    Archiver convention like '+02') or '+HH:MM' / '-HH:MM'.
+    """
+    total_seconds = int(td.total_seconds())
+    sign = "+" if total_seconds >= 0 else "-"
+    total_seconds = abs(total_seconds)
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes = remainder // 60
+    if minutes == 0:
+        return f"{sign}{hours:02d}"
+    return f"{sign}{hours:02d}:{minutes:02d}"
+
 
 def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime]:
     """
     Validate that date_str strictly follows ISO 8601 format:
     YYYY-MM-DDTHH:MM:SS[.sss][Z|+HH[:MM]|-HH[:MM]]
+    If the user omits the timezone, the host's local timezone offset for that
+    timestamp is automatically appended.
     Returns (normalized_date_str, parsed_datetime_obj).
     Aborts the program with an error message if invalid.
     """
-    # Normalize any pre-encoded '%2B' back to '+' before validating
     normalized = urllib.parse.unquote(date_str.strip())
 
     match = ISO8601_REGEX.match(normalized)
@@ -57,11 +109,9 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
     frac_part = match.group("fraction") or ""
     tz_part = match.group("tz")
 
-    # Validate calendar correctness (e.g. reject 2019-02-30 or hour 25)
     try:
         dt = datetime.strptime(dt_part, "%Y-%m-%dT%H:%M:%S")
         if frac_part:
-            # Pad or truncate fraction to 6 digits (microseconds)
             micros = int(frac_part[1:].ljust(6, "0")[:6])
             dt = dt.replace(microsecond=micros)
     except ValueError as e:
@@ -71,7 +121,6 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
         )
         sys.exit(1)
 
-    # Parse and validate timezone offset if provided
     if tz_part:
         if tz_part == "Z":
             dt = dt.replace(tzinfo=timezone.utc)
@@ -90,23 +139,32 @@ def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime
 
             offset = timedelta(hours=tz_hours, minutes=tz_minutes) * sign
             dt = dt.replace(tzinfo=timezone(offset))
+    else:
+        # No timezone provided by user: determine host's local timezone for this date
+        local_dt = dt.astimezone()
+        local_offset = local_dt.utcoffset()
+        if local_offset is None:
+            local_offset = timedelta(0)
+        tz_str = format_tz_offset(local_offset)
+        dt = dt.replace(tzinfo=timezone(local_offset))
+        normalized = f"{normalized}{tz_str}"
 
     return normalized, dt
 
 
 def parse_arguments():
     parser = argparse.ArgumentParser(
-        description="Download PV data from an EPICS Archiver Appliance in JSON format."
+        description="Download PV data from an EPICS Archiver Appliance in JSON or camonitor format."
     )
     parser.add_argument(
-        "-f", "--file",
-        required=True,
-        help="Specify output FILE (required)"
+        "-o", "--output",
+        default=None,
+        help="Specify output FILE (default: print to standard output)"
     )
     parser.add_argument(
         "-b", "--base-url",
         default=DEFAULT_BASE_URL,
-        help=f"Specify archiver base URL (default: {DEFAULT_BASE_URL})"
+        help=f"Specify archiver data base URL (default: {DEFAULT_BASE_URL})"
     )
     parser.add_argument(
         "-s", "--from",
@@ -124,9 +182,19 @@ def parse_arguments():
         help="Specify date range as comma-separated pair: FROM,TO"
     )
     parser.add_argument(
+        "--camonitor",
+        action="store_true",
+        help="Format output like the EPICS 'camonitor' tool"
+    )
+    parser.add_argument(
+        "--include-initial",
+        action="store_true",
+        help="In --camonitor mode, include the initial Archiver sample prior to --from"
+    )
+    parser.add_argument(
         "-v", "--verbose",
         action="store_true",
-        help="Show what the script does"
+        help="Show what the script does (printed to stderr)"
     )
     parser.add_argument(
         "-n", "--dry-run", "--dry_run",
@@ -143,32 +211,31 @@ def parse_arguments():
 
     args = parser.parse_args()
 
-    # Handle --range option if provided
     if args.date_range:
         parts = args.date_range.split(",", 1)
         if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
             parser.error("Invalid --range format. Expected 'FROM,TO'.")
         args.from_date, args.to_date = parts[0].strip(), parts[1].strip()
 
-    # Validate that both from_date and to_date are present
     if not args.from_date or not args.to_date:
         parser.error(
             "You must specify both start and end dates "
             "(using --from and --to, or --range)."
         )
 
-    # Perform strict ISO 8601 syntactic and calendar validation
     args.from_date, from_dt = validate_iso8601_date(args.from_date, "--from")
     args.to_date, to_dt = validate_iso8601_date(args.to_date, "--to")
 
-    # Chronological sanity check if both dates have timezone info (or both lack it)
-    if (from_dt.tzinfo is None) == (to_dt.tzinfo is None):
-        if from_dt > to_dt:
-            print(
-                f"Error: Start date ({args.from_date}) cannot be after end date ({args.to_date}).",
-                file=sys.stderr
-            )
-            sys.exit(1)
+    # Both from_dt and to_dt are now guaranteed to be timezone-aware
+    if from_dt > to_dt:
+        print(
+            f"Error: Start date ({args.from_date}) cannot be after end date ({args.to_date}).",
+            file=sys.stderr
+        )
+        sys.exit(1)
+
+    args.from_epoch = from_dt.timestamp()
+    args.to_epoch = to_dt.timestamp()
 
     return args
 
@@ -184,14 +251,11 @@ def encode_param(value: str) -> str:
     return urllib.parse.quote(normalized, safe=":()[]")
 
 
-def build_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_date: str) -> str:
-    """Construct the full EPICS Archiver retrieval URL."""
+def build_data_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_date: str) -> str:
+    """Construct the full EPICS Archiver data retrieval URL."""
     clean_base = base_url.rstrip("/")
 
-    query_parts = []
-    for pv in pvs:
-        query_parts.append(f"pv={encode_param(pv)}")
-
+    query_parts = [f"pv={encode_param(pv)}" for pv in pvs]
     query_parts.append(f"from={encode_param(from_date)}")
     query_parts.append(f"to={encode_param(to_date)}")
 
@@ -199,55 +263,25 @@ def build_url(base_url: str, endpoint: str, pvs: list, from_date: str, to_date: 
     return f"{clean_base}/{endpoint}?{query_string}"
 
 
-def download_stream(url: str, output_file: str, verbose: bool = False):
+def build_metadata_url(base_url: str, pv: str) -> str:
     """
-    Download data from URL using HTTP compression (gzip/deflate)
-    and stream it directly to output_file without loading the whole file into RAM.
+    Derive the bpl/getMetadata URL from the retrieval data base_url.
+    Example:
+      https://archiver.bessy.de/BESSY/retrieval/data
+      -> https://archiver.bessy.de/BESSY/retrieval/bpl/getMetadata?pv=...
     """
-    headers = {
-        "Accept-Encoding": "gzip, deflate",
-        "Accept": "application/json",
-        "User-Agent": "EPICS-Archiver-Python-Client/1.0"
-    }
-
-    req = urllib.request.Request(url, headers=headers, method="GET")
-
-    try:
-        with urllib.request.urlopen(req) as response:
-            content_encoding = response.info().get("Content-Encoding", "").lower()
-
-            if verbose:
-                print(f"HTTP Status      : {response.status} {response.reason}")
-                print(f"Content-Type     : {response.info().get('Content-Type', 'unknown')}")
-                print(f"Content-Encoding : {content_encoding or 'none (uncompressed)'}")
-
-            # Wrap the response stream in the appropriate decompressor on the fly
-            if "gzip" in content_encoding:
-                stream = gzip.GzipFile(fileobj=response, mode="rb")
-            elif "deflate" in content_encoding:
-                stream = DeflateStream(response)
-            else:
-                stream = response
-
-            with open(output_file, "wb") as out_fp:
-                shutil.copyfileobj(stream, out_fp, length=CHUNK_SIZE)
-
-    except urllib.error.HTTPError as e:
-        print(f"Error: HTTP {e.code} - {e.reason} for URL: {url}", file=sys.stderr)
-        sys.exit(1)
-    except urllib.error.URLError as e:
-        print(f"Error: Failed to reach server - {e.reason}", file=sys.stderr)
-        sys.exit(1)
-    except OSError as e:
-        print(f"Error: File or I/O failure - {e}", file=sys.stderr)
-        sys.exit(1)
+    clean_base = base_url.rstrip("/")
+    if clean_base.endswith("/data"):
+        retrieval_root = clean_base[:-5]
+    else:
+        retrieval_root = clean_base
+    return f"{retrieval_root}/bpl/getMetadata?pv={encode_param(pv)}"
 
 
 class DeflateStream:
     """Minimal file-like wrapper to stream-decompress 'deflate' HTTP responses."""
     def __init__(self, fp):
         self.fp = fp
-        # wbits = 32 + 15 automatically detects zlib header or gzip header
         self.decompressor = zlib.decompressobj(32 + zlib.MAX_WBITS)
         self.eof = False
 
@@ -264,33 +298,283 @@ class DeflateStream:
                 return data
 
 
+def open_url_stream(url: str, verbose: bool = False):
+    """
+    Open an HTTP GET request with gzip/deflate compression support.
+    Returns a context-managed response object and the decompressed stream.
+    """
+    headers = {
+        "Accept-Encoding": "gzip, deflate",
+        "Accept": "application/json",
+        "User-Agent": "EPICS-Archiver-Python-Client/1.0"
+    }
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    response = urllib.request.urlopen(req)
+    content_encoding = response.info().get("Content-Encoding", "").lower()
+
+    if verbose:
+        print(f"HTTP GET         : {url}", file=sys.stderr)
+        print(f"HTTP Status      : {response.status} {response.reason}", file=sys.stderr)
+        print(f"Content-Encoding : {content_encoding or 'none (uncompressed)'}", file=sys.stderr)
+
+    if "gzip" in content_encoding:
+        stream = gzip.GzipFile(fileobj=response, mode="rb")
+    elif "deflate" in content_encoding:
+        stream = DeflateStream(response)
+    else:
+        stream = response
+
+    return response, stream
+
+
+def download_raw_stream(url: str, output_file: str | None, verbose: bool = False):
+    """Stream raw response directly to a file or standard output."""
+    try:
+        response, stream = open_url_stream(url, verbose=verbose)
+        with response:
+            if output_file:
+                with open(output_file, "wb") as out_fp:
+                    shutil.copyfileobj(stream, out_fp, length=CHUNK_SIZE)
+            else:
+                shutil.copyfileobj(stream, sys.stdout.buffer, length=CHUNK_SIZE)
+                sys.stdout.buffer.flush()
+    except urllib.error.HTTPError as e:
+        print(f"Error: HTTP {e.code} - {e.reason} for URL: {url}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as e:
+        print(f"Error: Failed to reach server - {e.reason}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as e:
+        print(f"Error: File or I/O failure - {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def fetch_json(url: str, verbose: bool = False):
+    """Fetch and parse JSON from a URL."""
+    try:
+        response, stream = open_url_stream(url, verbose=verbose)
+        with response:
+            raw_bytes = stream.read()
+            return json.loads(raw_bytes.decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        print(f"Error: HTTP {e.code} - {e.reason} for URL: {url}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as e:
+        print(f"Error: Failed to reach server - {e.reason}", file=sys.stderr)
+        sys.exit(1)
+    except json.JSONDecodeError as e:
+        print(f"Error: Failed to parse JSON from {url}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def fetch_pv_metadata(base_url: str, pv: str, verbose: bool = False) -> dict:
+    """
+    Fetch metadata for a single PV. If metadata retrieval fails (e.g. 404),
+    return an empty dict gracefully so data formatting can still proceed.
+    """
+    meta_url = build_metadata_url(base_url, pv)
+    try:
+        response, stream = open_url_stream(meta_url, verbose=verbose)
+        with response:
+            return json.loads(stream.read().decode("utf-8"))
+    except Exception as e:
+        if verbose:
+            print(f"Warning: Could not fetch metadata for {pv} ({e})", file=sys.stderr)
+        return {}
+
+
+def extract_enum_labels(metadata: dict) -> dict[int, str]:
+    """
+    Extract ENUM_<N> labels from getMetadata response into a {int_index: label_str} dict.
+    """
+    enum_map = {}
+    for key, val in metadata.items():
+        if key.startswith("ENUM_"):
+            idx_str = key[5:]
+            if idx_str.isdigit():
+                enum_map[int(idx_str)] = str(val)
+    return enum_map
+
+
+def format_camonitor_timestamp(secs: int, nanos: int) -> str:
+    """
+    Convert Unix epoch seconds and nanoseconds into local time string
+    formatted like camonitor: 'YYYY-MM-DD HH:MM:SS.ffffff' (rounded to nearest microsecond).
+    """
+    micros = int((int(nanos) + 500) // 1000)
+    if micros >= 1_000_000:
+        secs += 1
+        micros -= 1_000_000
+    dt = datetime.fromtimestamp(secs)
+    return f"{dt.strftime('%Y-%m-%d %H:%M:%S')}.{micros:06d}"
+
+
+def format_value(val, enum_map: dict[int, str], prec: int | None) -> str:
+    """Format a PV's value using enum labels if available, or numeric value."""
+    if enum_map and isinstance(val, int) and val in enum_map:
+        return enum_map[val]
+    if isinstance(val, float) and prec is not None and prec >= 0:
+        return f"{val:.{prec}f}"
+    if isinstance(val, list):
+        return f"{len(val)} " + " ".join(str(x) for x in val)
+    return str(val)
+
+
+def format_alarm(status: int, severity: int) -> str:
+    """
+    Return the EPICS alarm string (e.g. 'TIMEOUT INVALID') if status or severity
+    is non-zero, or empty string if NO_ALARM.
+    """
+    if severity == 0 and status == 0:
+        return ""
+    stat_str = EPICS_STATUSES.get(status, f"STAT_{status}")
+    sev_str = EPICS_SEVERITIES.get(severity, f"SEV_{severity}")
+    return f"{stat_str} {sev_str}"
+
+
+def process_camonitor_output(
+    base_url: str,
+    data_url: str,
+    output_file: str | None,
+    from_epoch: float | None = None,
+    include_initial: bool = False,
+    verbose: bool = False
+):
+    """
+    Fetch JSON archive data and PV metadata, synthesize camonitor events
+    (including '*** disconnected' from cnxlostepsecs), sort chronologically
+    (and by PV name on identical timestamps), and output formatted lines.
+    """
+    payload = fetch_json(data_url, verbose=verbose)
+    if not isinstance(payload, list):
+        print("Error: Unexpected JSON structure from archiver (expected a list).", file=sys.stderr)
+        sys.exit(1)
+
+    # Event tuple structure for sorting:
+    # (secs, nanos, event_type_order, pv_name, formatted_text_after_timestamp)
+    # event_type_order: 0 for '*** disconnected', 1 for value event
+    events = []
+    metadata_cache = {}
+
+    for pv_block in payload:
+        meta = pv_block.get("meta", {})
+        pv_name = meta.get("name", "UNKNOWN_PV")
+        data_points = pv_block.get("data", [])
+
+        # Parse PREC from inline meta if available
+        prec = None
+        if "PREC" in meta:
+            try:
+                prec = int(float(meta["PREC"]))
+            except (ValueError, TypeError):
+                prec = None
+
+        # Fetch full metadata from /bpl/getMetadata for ENUM labels
+        if pv_name not in metadata_cache:
+            metadata_cache[pv_name] = fetch_pv_metadata(base_url, pv_name, verbose=verbose)
+        full_meta = metadata_cache[pv_name]
+        enum_map = extract_enum_labels(full_meta)
+
+        for point in data_points:
+            secs = int(point.get("secs", 0))
+            nanos = int(point.get("nanos", 0))
+            val = point.get("val", "")
+            severity = int(point.get("severity", 0))
+            status = int(point.get("status", 0))
+            fields = point.get("fields", {})
+
+            # Check for connection loss event prior to this sample
+            if isinstance(fields, dict) and "cnxlostepsecs" in fields:
+                raw_lost = str(fields["cnxlostepsecs"]).strip()
+                try:
+                    if "." in raw_lost:
+                        lost_sec_str, lost_frac_str = raw_lost.split(".", 1)
+                        lost_secs = int(lost_sec_str)
+                        lost_nanos = int(lost_frac_str.ljust(9, "0")[:9])
+                    else:
+                        lost_secs = int(raw_lost)
+                        lost_nanos = 0
+                    events.append((lost_secs, lost_nanos, 0, pv_name, "*** disconnected"))
+                except ValueError:
+                    pass
+
+            val_str = format_value(val, enum_map, prec)
+            alarm_str = format_alarm(status, severity)
+            if alarm_str:
+                display_rhs = f"{val_str} {alarm_str}"
+            else:
+                display_rhs = val_str
+
+            events.append((secs, nanos, 1, pv_name, display_rhs))
+
+    # Filter out the Archiver's pre-range initial sample unless --include-initial is set
+    if from_epoch is not None and not include_initial:
+        events = [
+            e for e in events
+            if (e[0] + e[1] / 1e9) >= from_epoch
+        ]
+
+    # Sort chronologically by (secs, nanos), then event_type_order (disconnected before value),
+    # then alphabetically by pv_name when timestamps are identical.
+    events.sort(key=lambda e: (e[0], e[1], e[2], e[3]))
+
+    out_fp = open(output_file, "w", encoding="utf-8") if output_file else sys.stdout
+    try:
+        for secs, nanos, _, pv_name, rhs in events:
+            ts_str = format_camonitor_timestamp(secs, nanos)
+            # Standard camonitor left-aligns the PV name to at least 30 characters
+            out_fp.write(f"{pv_name:<30} {ts_str} {rhs}\n")
+    finally:
+        if output_file:
+            out_fp.close()
+
+
 def main():
     args = parse_arguments()
 
-    full_url = build_url(
+    data_url = build_data_url(
         base_url=args.base_url,
-        endpoint=ENDPOINT,
+        endpoint=DATA_ENDPOINT_PVS,
         pvs=args.pvs,
         from_date=args.from_date,
         to_date=args.to_date
     )
 
     if args.verbose or args.dry_run:
-        print(f"Base URL         : {args.base_url.rstrip('/')}")
-        print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}")
-        print(f"From Date        : {args.from_date}")
-        print(f"To Date          : {args.to_date}")
-        print(f"Full URL         : {full_url}")
-        print(f"Output File      : {args.file}")
+        print(f"Base URL         : {args.base_url.rstrip('/')}", file=sys.stderr)
+        print(f"PVs ({len(args.pvs)})          : {' '.join(args.pvs)}", file=sys.stderr)
+        print(f"From Date        : {args.from_date}", file=sys.stderr)
+        print(f"To Date          : {args.to_date}", file=sys.stderr)
+        print(f"Output Format    : {'camonitor' if args.camonitor else 'raw JSON'}", file=sys.stderr)
+        print(f"Data URL         : {data_url}", file=sys.stderr)
+        if args.camonitor:
+            for pv in args.pvs:
+                print(f"Metadata URL     : {build_metadata_url(args.base_url, pv)}", file=sys.stderr)
+        print(f"Output Target    : {args.output or 'stdout'}", file=sys.stderr)
 
     if args.dry_run:
-        print("Dry run enabled. Exiting without downloading.")
+        print("Dry run enabled. Exiting without downloading.", file=sys.stderr)
         sys.exit(0)
 
-    download_stream(full_url, args.file, verbose=args.verbose)
+    if args.camonitor:
+        process_camonitor_output(
+            base_url=args.base_url,
+            data_url=data_url,
+            output_file=args.output,
+            from_epoch=args.from_epoch,
+            include_initial=args.include_initial,
+            verbose=args.verbose
+        )
+    else:
+        download_raw_stream(
+            url=data_url,
+            output_file=args.output,
+            verbose=args.verbose
+        )
 
     if args.verbose:
-        print(f"Success: Archiver data downloaded and saved to '{args.file}'.")
+        target_desc = f"'{args.output}'" if args.output else "stdout"
+        print(f"Success: Archiver data written to {target_desc}.", file=sys.stderr)
 
 
 if __name__ == "__main__":
