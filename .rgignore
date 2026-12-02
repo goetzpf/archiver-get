@@ -1,0 +1,31 @@
+# vim swap-files:
+*.swp
+*.swm
+*.swn
+*.swo
+
+# python bytecode and cache:
+*.pyc
+*.pyo
+__pycache__
+
+# python packaging and build artifacts:
+*.egg-info
+*.egg
+dist
+deb_dist
+build
+
+# reject files from hg mq commands:
+*.rej
+
+# test outputs:
+#test/test*.out
+
+.mypy_cache
+# documentation (auto-generated):
+src/archiver_get/doc
+doc/_build
+
+# Manifest file:
+MANIFEST

@@ -1,0 +1,2 @@
+recursive-include src/archiver_get/doc *
+global-exclude *.rej *.orig *.pyc

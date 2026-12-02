@@ -26,7 +26,7 @@ build
 
 .mypy_cache
 # documentation (auto-generated):
-src/hg_diff/doc
+src/archiver_get/doc
 doc/_build
 
 # Manifest file:
