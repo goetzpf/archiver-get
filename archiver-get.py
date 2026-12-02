@@ -27,6 +27,9 @@ import io
 from typing import Any, Iterator
 from contextlib import contextmanager
 
+# version of the program:
+my_version= "1.0.0" #VERSION#
+
 CONFIG_FILE_PATH = Path.home() / ".archiver-get.json"
 
 HZB_FACILITY_URLS = {
@@ -449,6 +452,9 @@ def parse_arguments():
         epilog=epilog_text,
         formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--version",
+                        action="version",
+                        version= f"%(prog)s {my_version}")
     parser.add_argument(
         "-o", "--output",
         default=None,
