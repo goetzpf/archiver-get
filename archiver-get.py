@@ -127,6 +127,18 @@ EPICS_STATUSES_ABBREV = {
     21: ("WR_ACC", "WRITE_ACCESS (Status)"),
 }
 
+# Reverse lookup tables for matching status/severity names in --map
+STATUS_NAME_TO_ID = {name: code for code, name in EPICS_STATUSES.items()}
+STATUS_NAME_TO_ID["UNDEFINED"] = 17  # Alias for UDF
+
+SEVERITY_NAME_TO_ID = {name: code for code, name in EPICS_SEVERITIES.items()}
+
+DISCONNECTED_ALIASES = {
+    "DISCONNECTED",
+    "*** DISCONNECTED",
+    "DISC",
+}
+
 
 
 def format_tz_offset(td: timedelta) -> str:
@@ -175,6 +187,65 @@ def parse_duration(range_str: str, parser: argparse.ArgumentParser) -> timedelta
         parser.error(f"Invalid --range duration '{range_str}': number must be greater than 0.")
     unit = match.group("unit")
     return timedelta(seconds=value * DURATION_UNITS_SECONDS[unit])
+
+
+def parse_custom_mappings(
+    map_args: list[str] | None,
+    parser: argparse.ArgumentParser
+) -> tuple[dict[str, str], dict[int, str], dict[int, str], str | None]:
+    """
+    Parse --map arguments of the form 'KEY->ABBREV,KEY2->ABBREV2'.
+    Keys are matched against:
+      1. Disconnected state ('disconnected', '*** disconnected')
+      2. EPICS Alarm Status names (e.g. 'TIMEOUT', 'UDF', 'UNDEFINED', 'HIGH', ...)
+      3. EPICS Alarm Severity names (e.g. 'INVALID', 'MAJOR', 'MINOR', 'NO_ALARM')
+      4. EPICS PV names
+    Returns: (pv_map, status_map, severity_map, disconnected_abbrev)
+    """
+    pv_map: dict[str, str] = {}
+    status_map: dict[int, str] = {}
+    severity_map: dict[int, str] = {}
+    disc_abbrev: str | None = None
+
+    if not map_args:
+        return pv_map, status_map, severity_map, disc_abbrev
+
+    for raw_arg in map_args:
+        for item in raw_arg.split(","):
+            item_str = item.strip()
+            if not item_str:
+                continue
+            if "->" not in item_str:
+                parser.error(
+                    f"Invalid --map entry '{item_str}'. Expected 'NAME->ABBREV' "
+                    "(e.g. 'PV1->COL1,TIMEOUT->TO')."
+                )
+            src, dst = item_str.split("->", 1)
+            src = src.strip()
+            dst = dst.strip()
+            if not src or not dst:
+                parser.error(
+                    f"Invalid --map entry '{item_str}'. Both name and abbreviation must be non-empty."
+                )
+
+            src_upper = src.upper()
+            matched_special = False
+
+            if src_upper in DISCONNECTED_ALIASES:
+                disc_abbrev = dst
+                matched_special = True
+            else:
+                if src_upper in STATUS_NAME_TO_ID:
+                    status_map[STATUS_NAME_TO_ID[src_upper]] = dst
+                    matched_special = True
+                if src_upper in SEVERITY_NAME_TO_ID:
+                    severity_map[SEVERITY_NAME_TO_ID[src_upper]] = dst
+                    matched_special = True
+
+            if not matched_special:
+                pv_map[src] = dst
+
+    return pv_map, status_map, severity_map, disc_abbrev
 
 
 def validate_iso8601_date(date_str: str, param_name: str) -> tuple[str, datetime]:
@@ -328,6 +399,17 @@ def parse_arguments():
         help="Format output as semicolon-separated CSV with a column for each PV"
     )
     parser.add_argument(
+        "--map",
+        dest="custom_maps",
+        action="append",
+        metavar="MAPPING",
+        help=(
+            "In --table or --csv mode, specify custom abbreviations for PV column headers, "
+            "alarm statuses/severities, or 'disconnected' in the form "
+            "'PV1->COL1,PV2->COL2,TIMEOUT->TMO,disconnected->DISC'. Can be specified multiple times."
+        )
+    )
+    parser.add_argument(
         "--map-key",
         action="store_true",
         help="In --table mode, abbreviate PV column headers and status/alarm flags and print a legend below"
@@ -362,11 +444,21 @@ def parse_arguments():
 
     args = parser.parse_args()
 
+    if args.custom_maps and not (args.table or args.csv):
+        parser.error("argument --map is only allowed with --table or --csv")
+
     if args.map_key and not args.table:
         parser.error("argument --map-key is only allowed with --table")
 
     if args.forward_fill and not (args.table or args.csv):
         parser.error("argument --forward-fill is only allowed with --table or --csv")
+
+    (
+        args.custom_pv_map,
+        args.custom_status_map,
+        args.custom_severity_map,
+        args.custom_disc_abbrev,
+    ) = parse_custom_mappings(args.custom_maps, parser)
 
     if args.facility is not None and args.base_url is not None:
         parser.error("argument --facility/-f: not allowed with argument --base-url/-b")
@@ -652,35 +744,61 @@ def format_alarm(
     status: int,
     severity: int,
     abbreviate: bool = False,
+    custom_status_map: dict[int, str] | None = None,
+    custom_severity_map: dict[int, str] | None = None,
     used_abbrevs: dict[str, str] | None = None
 ) -> str:
     """
     Return the EPICS alarm string (e.g. 'TIMEOUT INVALID') if status or severity
-    is non-zero, or empty string if NO_ALARM. Supports abbreviated tokens for --map-key.
+    is non-zero, or empty string if NO_ALARM. Supports custom --map and --map-key abbreviations.
     """
     if severity == 0 and status == 0:
         return ""
-    if abbreviate:
-        stat_code, stat_desc = EPICS_STATUSES_ABBREV.get(
+
+    # Determine Status token and description
+    if custom_status_map and status in custom_status_map:
+        stat_token = custom_status_map[status]
+        _, stat_desc = EPICS_STATUSES_ABBREV.get(
+            status, (stat_token, f"{EPICS_STATUSES.get(status, f'STAT_{status}')} (Status)")
+        )
+        if used_abbrevs is not None:
+            used_abbrevs[stat_token] = stat_desc
+    elif abbreviate:
+        stat_token, stat_desc = EPICS_STATUSES_ABBREV.get(
             status, (f"ST_{status}", f"STAT_{status} (Status)")
         )
-        sev_code, sev_desc = EPICS_SEVERITIES_ABBREV.get(
+        if used_abbrevs is not None:
+            used_abbrevs[stat_token] = stat_desc
+    else:
+        stat_token = EPICS_STATUSES.get(status, f"STAT_{status}")
+
+    # Determine Severity token and description
+    if custom_severity_map and severity in custom_severity_map:
+        sev_token = custom_severity_map[severity]
+        _, sev_desc = EPICS_SEVERITIES_ABBREV.get(
+            severity, (sev_token, f"{EPICS_SEVERITIES.get(severity, f'SEV_{severity}')} (Severity)")
+        )
+        if used_abbrevs is not None:
+            used_abbrevs[sev_token] = sev_desc
+    elif abbreviate:
+        sev_token, sev_desc = EPICS_SEVERITIES_ABBREV.get(
             severity, (f"SV_{severity}", f"SEV_{severity} (Severity)")
         )
         if used_abbrevs is not None:
-            used_abbrevs[stat_code] = stat_desc
-            used_abbrevs[sev_code] = sev_desc
-        return f"{stat_code} {sev_code}"
+            used_abbrevs[sev_token] = sev_desc
+    else:
+        sev_token = EPICS_SEVERITIES.get(severity, f"SEV_{severity}")
 
-    stat_str = EPICS_STATUSES.get(status, f"STAT_{status}")
-    sev_str = EPICS_SEVERITIES.get(severity, f"SEV_{severity}")
-    return f"{stat_str} {sev_str}"
+    return f"{stat_token} {sev_token}"
 
 
 def collect_archiver_events(
     base_url: str,
     data_url: str,
     abbreviate: bool = False,
+    custom_status_map: dict[int, str] | None = None,
+    custom_severity_map: dict[int, str] | None = None,
+    custom_disc_abbrev: str | None = None,
     verbose: bool = False
 ) -> tuple[list[tuple[int, int, int, str, str]], dict[str, str]]:
     """
@@ -738,7 +856,11 @@ def collect_archiver_events(
                     else:
                         lost_secs = int(raw_lost)
                         lost_nanos = 0
-                    if abbreviate:
+                    if custom_disc_abbrev is not None:
+                        _, disc_desc = ABBREV_DISCONNECTED
+                        used_abbrevs[custom_disc_abbrev] = disc_desc
+                        disc_text = custom_disc_abbrev
+                    elif abbreviate:
                         disc_code, disc_desc = ABBREV_DISCONNECTED
                         used_abbrevs[disc_code] = disc_desc
                         disc_text = disc_code
@@ -753,6 +875,8 @@ def collect_archiver_events(
                 status,
                 severity,
                 abbreviate=abbreviate,
+                custom_status_map=custom_status_map,
+                custom_severity_map=custom_severity_map,
                 used_abbrevs=used_abbrevs
             )
             if alarm_str:
@@ -816,6 +940,10 @@ def process_tabular_output(
     forward_fill: bool = False,
     csv_mode: bool = False,
     map_key: bool = False,
+    custom_pv_map: dict[str, str] | None = None,
+    custom_status_map: dict[int, str] | None = None,
+    custom_severity_map: dict[int, str] | None = None,
+    custom_disc_abbrev: str | None = None,
     verbose: bool = False
 ):
     """
@@ -829,6 +957,9 @@ def process_tabular_output(
         base_url=base_url,
         data_url=data_url,
         abbreviate=abbreviate,
+        custom_status_map=custom_status_map,
+        custom_severity_map=custom_severity_map,
+        custom_disc_abbrev=custom_disc_abbrev,
         verbose=verbose
     )
 
@@ -890,10 +1021,27 @@ def process_tabular_output(
         ts_str = format_camonitor_timestamp(secs, nanos)
         rows.append([ts_str] + row_cells)
 
-    if abbreviate:
-        pv_headers = [f"PV{i + 1}" for i in range(num_pvs)]
-    else:
-        pv_headers = list(pvs)
+    # Build PV column headers using custom --map first, then auto-abbreviating
+    # remaining unmapped PVs if --map-key is active.
+    pv_headers: list[str] = []
+    used_headers: set[str] = set()
+    if custom_pv_map:
+        used_headers.update(custom_pv_map.values())
+
+    for i, pv in enumerate(pvs):
+        if custom_pv_map and pv in custom_pv_map:
+            pv_headers.append(custom_pv_map[pv])
+        elif abbreviate:
+            auto_idx = i + 1
+            candidate = f"PV{auto_idx}"
+            while candidate in used_headers:
+                auto_idx += 1
+                candidate = f"PV{auto_idx}"
+            used_headers.add(candidate)
+            pv_headers.append(candidate)
+        else:
+            pv_headers.append(pv)
+
     headers = ["time"] + pv_headers
 
     out_fp = open(output_file, "w", encoding="utf-8", newline="") if output_file else sys.stdout
@@ -954,9 +1102,17 @@ def main():
         if args.json:
             fmt_desc = "raw JSON"
         elif args.table:
-            fmt_desc = f"table ({'forward-fill' if args.forward_fill else 'sparse'}{', map-key' if args.map_key else ''})"
+            opts = ["forward-fill" if args.forward_fill else "sparse"]
+            if args.custom_maps:
+                opts.append("custom-map")
+            if args.map_key:
+                opts.append("map-key")
+            fmt_desc = f"table ({', '.join(opts)})"
         elif args.csv:
-            fmt_desc = f"CSV ({'forward-fill' if args.forward_fill else 'sparse'})"
+            opts = ["forward-fill" if args.forward_fill else "sparse"]
+            if args.custom_maps:
+                opts.append("custom-map")
+            fmt_desc = f"CSV ({', '.join(opts)})"
         else:
             fmt_desc = "camonitor"
         print(f"Output Format    : {fmt_desc}", file=sys.stderr)
@@ -989,6 +1145,10 @@ def main():
             forward_fill=args.forward_fill,
             csv_mode=args.csv,
             map_key=args.map_key,
+            custom_pv_map=args.custom_pv_map,
+            custom_status_map=args.custom_status_map,
+            custom_severity_map=args.custom_severity_map,
+            custom_disc_abbrev=args.custom_disc_abbrev,
             verbose=args.verbose
         )
     else:
