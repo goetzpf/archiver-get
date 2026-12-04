@@ -53,13 +53,13 @@ Download
 
 Here is the directory with tar and wheel files:
 
-`download archiver-get <https://github.com/goetzpf/git-gq/releases>`_
+`download archiver-get <https://github.com/goetzpf/archiver-get/releases>`_
 
 Install
 =======
 
 archiver-get is available on `pypi <https://pypi.org/project/archiver-get/>`_,
-and on `sourceforge <https://sourceforge.net/projects/archiver-get>`_.
+and on `github <https://sourceforge.net/projects/archiver-get>`_.
 
 The easiest way to install is with 
 `pip <https://en.wikipedia.org/wiki/Pip_(package_manager)>`_ from the command line.
