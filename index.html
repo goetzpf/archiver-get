@@ -19,7 +19,7 @@
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
-    <link rel="next" title="archiver-get: Fetch PV data from an EPICS Archiver Appliance" href="archiver-get.html" /> 
+    <link rel="next" title="archiver-get reference" href="archiver-get.html" /> 
 </head>
 
 <body class="wy-body-for-nav"> 
@@ -42,13 +42,23 @@
 </div>
         </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
               <ul>
-<li class="toctree-l1"><a class="reference internal" href="archiver-get.html">archiver-get: Fetch PV data from an EPICS Archiver Appliance</a><ul>
+<li class="toctree-l1"><a class="reference internal" href="archiver-get.html">archiver-get reference</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#introduction">Introduction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#configuration">Configuration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#commands">Commands</a></li>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#time-range-rules-and-defaults">Time Range Rules and Defaults</a></li>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#output-formats-and-table-options">Output Formats and Table Options</a></li>
 <li class="toctree-l2"><a class="reference internal" href="archiver-get.html#command-line-help-output">Command-Line Help Output</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">archiver-get examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#search-for-a-pv-with-a-regular-expression">Search for a PV with a regular expression</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#check-if-pvs-exist">Check if PVs exist</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#get-values-for-a-given-range-in-camonitor-format">Get values for a given range in camonitor format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#get-metadata">Get metadata</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format">Output in table format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format-with-abbreviations">Output in table format with abbreviations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format-with-abbreviations-with-forward-fill">Output in table format with abbreviations with forward-fill</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="license.html">archiver-get License</a></li>
@@ -87,7 +97,8 @@
 <section id="a-command-line-tool-to-fetch-data-from-the-epics-archiver-appliance">
 <h2>A command-line tool to fetch data from the EPICS Archiver Appliance<a class="headerlink" href="#a-command-line-tool-to-fetch-data-from-the-epics-archiver-appliance" title="Link to this heading"></a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">archiver-get</span></code> is a command-line utility to query and download Process
-Variable (PV) archive data and metadata from an EPICS Archiver Appliance.</p>
+Variable (PV) archive data and metadata from the
+<a class="reference external" href="https://epicsarchiver.readthedocs.io/en/stable/">EPICS Archiver Appliance</a>.</p>
 <p>It supports multiple output formats including <code class="docutils literal notranslate"><span class="pre">camonitor</span></code>-like output
 (default), human-readable aligned tables (<code class="docutils literal notranslate"><span class="pre">--table</span></code>), semicolon-separated
 CSV (<code class="docutils literal notranslate"><span class="pre">--csv</span></code>), and raw JSON (<code class="docutils literal notranslate"><span class="pre">--json</span></code>). In addition to fetching archive
@@ -107,20 +118,34 @@ and search for PV names matching regular expressions.</p>
 for other open source projects.</p>
 </div>
 </section>
-<section id="license-and-copyright">
-<h2>License and copyright<a class="headerlink" href="#license-and-copyright" title="Link to this heading"></a></h2>
-<p>Copyright (c) 2026 by <a class="reference external" href="https://www.helmholtz-berlin.de">Helmholtz-Zentrum Berlin</a>.</p>
-<p>This software of this project can be used under GPL v.3, see <a class="reference internal" href="license.html"><span class="doc">archiver-get License</span></a>.</p>
-</section>
 <section id="documentation">
 <h2>Documentation<a class="headerlink" href="#documentation" title="Link to this heading"></a></h2>
 <p>You find comprehensive documentation here:</p>
-<p><a class="reference internal" href="archiver-get.html"><span class="doc">archiver-get: Fetch PV data from an EPICS Archiver Appliance</span></a></p>
+<p><a class="reference internal" href="archiver-get.html"><span class="doc">archiver-get reference</span></a></p>
 </section>
-<section id="distribution">
-<h2>Distribution<a class="headerlink" href="#distribution" title="Link to this heading"></a></h2>
+<section id="id1">
+<h2>Documentation<a class="headerlink" href="#id1" title="Link to this heading"></a></h2>
+<p>You find comprehensive documentation here:</p>
+<p><a class="reference internal" href="archiver-get.html"><span class="doc">archiver-get reference</span></a></p>
+</section>
+<section id="download">
+<h2>Download<a class="headerlink" href="#download" title="Link to this heading"></a></h2>
 <p>Here is the directory with tar and wheel files:</p>
 <p><a class="reference external" href="https://github.com/goetzpf/git-gq/releases">download archiver-get</a></p>
+</section>
+<section id="install">
+<h2>Install<a class="headerlink" href="#install" title="Link to this heading"></a></h2>
+<p>archiver-get is available on <a class="reference external" href="https://pypi.org/project/archiver-get/">pypi</a>,
+and on <a class="reference external" href="https://sourceforge.net/projects/archiver-get">sourceforge</a>.</p>
+<p>The easiest way to install is with
+<a class="reference external" href="https://en.wikipedia.org/wiki/Pip_(package_manager)">pip</a> from the command line.</p>
+<section id="install-with-pip-in-your-home">
+<h3>Install with pip in your home<a class="headerlink" href="#install-with-pip-in-your-home" title="Link to this heading"></a></h3>
+<p>Run:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">pip</span> <span class="o">--</span><span class="n">user</span> <span class="n">archiver</span><span class="o">-</span><span class="n">get</span>
+</pre></div>
+</div>
+</section>
 </section>
 <section id="repository-access">
 <h2>Repository access<a class="headerlink" href="#repository-access" title="Link to this heading"></a></h2>
@@ -137,13 +162,18 @@ get a clone of the repository with this command:</p>
 <p>You find the github summary page for archiver-get at:</p>
 <p><a class="reference external" href="https://github.com/goetzpf/archiver-get">archiver-get at github</a>.</p>
 </section>
+<section id="license-and-copyright">
+<h2>License and copyright<a class="headerlink" href="#license-and-copyright" title="Link to this heading"></a></h2>
+<p>Copyright (c) 2026 by <a class="reference external" href="https://www.helmholtz-berlin.de">Helmholtz-Zentrum Berlin</a>.</p>
+<p>This software of this project can be used under GPL v.3, see <a class="reference internal" href="license.html"><span class="doc">archiver-get License</span></a>.</p>
+</section>
 </section>
 
 
            </div>
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
-        <a href="archiver-get.html" class="btn btn-neutral float-right" title="archiver-get: Fetch PV data from an EPICS Archiver Appliance" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="archiver-get.html" class="btn btn-neutral float-right" title="archiver-get reference" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>

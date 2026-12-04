@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>archiver-get: Fetch PV data from an EPICS Archiver Appliance &mdash; archiver-get 1.0.1 documentation</title>
+  <title>archiver-get reference &mdash; archiver-get 1.0.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=7a5cd723" />
 
@@ -19,7 +19,7 @@
     <script src="_static/js/theme.js"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
-    <link rel="next" title="archiver-get License" href="license.html" />
+    <link rel="next" title="archiver-get examples" href="examples.html" />
     <link rel="prev" title="Welcome to archiver-get" href="index.html" /> 
 </head>
 
@@ -43,13 +43,23 @@
 </div>
         </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
               <ul class="current">
-<li class="toctree-l1 current"><a class="current reference internal" href="#">archiver-get: Fetch PV data from an EPICS Archiver Appliance</a><ul>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">archiver-get reference</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="#introduction">Introduction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#configuration">Configuration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#commands">Commands</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#time-range-rules-and-defaults">Time Range Rules and Defaults</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#output-formats-and-table-options">Output Formats and Table Options</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#command-line-help-output">Command-Line Help Output</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">archiver-get examples</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#search-for-a-pv-with-a-regular-expression">Search for a PV with a regular expression</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#check-if-pvs-exist">Check if PVs exist</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#get-values-for-a-given-range-in-camonitor-format">Get values for a given range in camonitor format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#get-metadata">Get metadata</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format">Output in table format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format-with-abbreviations">Output in table format with abbreviations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html#output-in-table-format-with-abbreviations-with-forward-fill">Output in table format with abbreviations with forward-fill</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="license.html">archiver-get License</a></li>
@@ -69,7 +79,7 @@
           <div role="navigation" aria-label="Page navigation">
   <ul class="wy-breadcrumbs">
       <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
-      <li class="breadcrumb-item active">archiver-get: Fetch PV data from an EPICS Archiver Appliance</li>
+      <li class="breadcrumb-item active">archiver-get reference</li>
       <li class="wy-breadcrumbs-aside">
             <a href="_sources/archiver-get.rst.txt" rel="nofollow"> View page source</a>
       </li>
@@ -79,20 +89,25 @@
           <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
            <div itemprop="articleBody">
              
-  <section id="archiver-get-fetch-pv-data-from-an-epics-archiver-appliance">
-<h1>archiver-get: Fetch PV data from an EPICS Archiver Appliance<a class="headerlink" href="#archiver-get-fetch-pv-data-from-an-epics-archiver-appliance" title="Link to this heading"></a></h1>
+  <section id="archiver-get-reference">
+<h1>archiver-get reference<a class="headerlink" href="#archiver-get-reference" title="Link to this heading"></a></h1>
 <section id="introduction">
 <h2>Introduction<a class="headerlink" href="#introduction" title="Link to this heading"></a></h2>
-<p>The <a class="reference external" href="https://slacmshankar.github.io/epicsarchiver_docs/">EPICS Archiver Appliance</a>
-archives Process Variable (PV) data in EPICS control systems and provides HTTP/JSON
+<p>The
+<a class="reference external" href="https://slacmshankar.github.io/epicsarchiver_docs/">EPICS Archiver Appliance</a>
+archives Process Variable (PV) data in <a class="reference external" href="https://epics-controls.org/">EPICS</a>
+control systems and provides HTTP/<a href="#id1"><span class="problematic" id="id2">`JSON &lt;https://www.json.org/json-en.html`_</span></a>
 endpoints for data retrieval.</p>
 <p><code class="docutils literal notranslate"><span class="pre">archiver-get</span></code> provides a convenient command-line interface to:</p>
 <ul class="simple">
-<li><p>Download archived PV data in <code class="docutils literal notranslate"><span class="pre">camonitor</span></code> (default), aligned table, CSV, or raw JSON format.</p></li>
+<li><p>Download archived PV data in <code class="docutils literal notranslate"><span class="pre">camonitor</span></code> (default), aligned table, CSV,
+or raw JSON format.</p></li>
 <li><p>Check if one or more PVs exist in the archiver (<code class="docutils literal notranslate"><span class="pre">check</span></code>).</p></li>
-<li><p>Retrieve and format PV metadata without downloading archive samples (<code class="docutils literal notranslate"><span class="pre">meta</span></code>).</p></li>
+<li><p>Retrieve and format PV metadata without downloading archive samples
+(<code class="docutils literal notranslate"><span class="pre">meta</span></code>).</p></li>
 <li><p>Find PVs matching one or more regular expressions (<code class="docutils literal notranslate"><span class="pre">find</span></code>).</p></li>
-<li><p>Generate a user configuration file <code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code> (<code class="docutils literal notranslate"><span class="pre">make-config</span></code>).</p></li>
+<li><p>Generate a user configuration file <code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code>
+(<code class="docutils literal notranslate"><span class="pre">make-config</span></code>).</p></li>
 </ul>
 </section>
 <section id="configuration">
@@ -100,64 +115,78 @@ endpoints for data retrieval.</p>
 <p>Unless <code class="docutils literal notranslate"><span class="pre">--base-url</span></code> is provided on the command line, <code class="docutils literal notranslate"><span class="pre">archiver-get</span></code> reads
 its archiver URLs (<code class="docutils literal notranslate"><span class="pre">FACILITY_URLS</span></code> and <code class="docutils literal notranslate"><span class="pre">DEFAULT_BASE_URL</span></code>) from
 <code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code>.</p>
-<p>You can generate this configuration file automatically using the <code class="docutils literal notranslate"><span class="pre">make-config</span></code>
-command:</p>
+<p>You can generate this configuration file automatically using the
+<code class="docutils literal notranslate"><span class="pre">make-config</span></code> command:</p>
 <ul>
 <li><p>Create a configuration with a custom base URL:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">archiver</span><span class="o">-</span><span class="n">get</span> <span class="n">make</span><span class="o">-</span><span class="n">config</span> <span class="n">http</span><span class="p">:</span><span class="o">//</span><span class="n">archiver</span><span class="o">.</span><span class="n">example</span><span class="o">.</span><span class="n">org</span><span class="p">:</span><span class="mi">17665</span>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">archiver</span><span class="o">-</span><span class="n">get</span> <span class="n">make</span><span class="o">-</span><span class="n">config</span> <span class="n">http</span><span class="p">:</span><span class="o">//</span><span class="n">archiver</span><span class="o">.</span><span class="n">example</span><span class="o">.</span><span class="n">org</span><span class="o">/</span><span class="n">facility</span>
 </pre></div>
 </div>
 </li>
-<li><p>Create a configuration with predefined HZB facility URLs:</p>
+<li><p>Create a configuration with predefined facility URLs for the
+Helmholtz-Zentrum Berlin:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">archiver</span><span class="o">-</span><span class="n">get</span> <span class="n">make</span><span class="o">-</span><span class="n">config</span> <span class="n">HZB</span>
 </pre></div>
 </div>
 </li>
 </ul>
 <p>Once configured, you can select a specific facility from
-<code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code> using <code class="docutils literal notranslate"><span class="pre">-f</span></code> / <code class="docutils literal notranslate"><span class="pre">--facility</span></code> (case-insensitive),
-or override the URL directly with <code class="docutils literal notranslate"><span class="pre">-b</span></code> / <code class="docutils literal notranslate"><span class="pre">--base-url</span></code>.</p>
+<code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code> using <code class="docutils literal notranslate"><span class="pre">-f</span></code> / <code class="docutils literal notranslate"><span class="pre">--facility</span></code>
+(case-insensitive), or override the URL directly with <code class="docutils literal notranslate"><span class="pre">-b</span></code> /
+<code class="docutils literal notranslate"><span class="pre">--base-url</span></code>.</p>
 </section>
 <section id="commands">
 <h2>Commands<a class="headerlink" href="#commands" title="Link to this heading"></a></h2>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">get</span></code>: Fetch archiver data for the specified PV(s).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">check</span></code>: Check if all provided PVs exist in the archiver and exit (non-zero exit code if any PV is missing).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">meta</span></code>: Fetch and print metadata for all provided PVs without downloading archive data (can be combined with <code class="docutils literal notranslate"><span class="pre">--json</span></code>, <code class="docutils literal notranslate"><span class="pre">--table</span></code>, <code class="docutils literal notranslate"><span class="pre">--csv</span></code>, <code class="docutils literal notranslate"><span class="pre">--map</span></code>, <code class="docutils literal notranslate"><span class="pre">--map-key</span></code>).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">find</span></code>: Find PVs matching the given regular expression(s) and exit (can be combined with <code class="docutils literal notranslate"><span class="pre">--json</span></code>; non-zero exit code if no PVs match).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">make-config</span></code>: Create <code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code> taking either <code class="docutils literal notranslate"><span class="pre">HZB</span></code> or a base URL.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">check</span></code>: Check if all provided PVs exist in the archiver and exit
+(non-zero exit code if any PV is missing).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">meta</span></code>: Fetch and print metadata for all provided PVs without downloading
+archive data (can be combined with <code class="docutils literal notranslate"><span class="pre">--json</span></code>, <code class="docutils literal notranslate"><span class="pre">--table</span></code>, <code class="docutils literal notranslate"><span class="pre">--csv</span></code>,
+<code class="docutils literal notranslate"><span class="pre">--map</span></code>, <code class="docutils literal notranslate"><span class="pre">--map-key</span></code>).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">find</span></code>: Find PVs matching the given regular expression(s) and exit (can
+be combined with <code class="docutils literal notranslate"><span class="pre">--json</span></code>; non-zero exit code if no PVs match).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">make-config</span></code>: Create <code class="docutils literal notranslate"><span class="pre">$HOME/.archiver-get.json</span></code> taking either <code class="docutils literal notranslate"><span class="pre">HZB</span></code>
+or a base URL.</p></li>
 </ul>
 </section>
 <section id="time-range-rules-and-defaults">
 <h2>Time Range Rules and Defaults<a class="headerlink" href="#time-range-rules-and-defaults" title="Link to this heading"></a></h2>
 <ul class="simple">
-<li><p>If none of <code class="docutils literal notranslate"><span class="pre">--from</span></code>, <code class="docutils literal notranslate"><span class="pre">--to</span></code>, or <code class="docutils literal notranslate"><span class="pre">--range</span></code> is given, fetches the last 1 hour from now.</p></li>
+<li><p>If none of <code class="docutils literal notranslate"><span class="pre">--from</span></code>, <code class="docutils literal notranslate"><span class="pre">--to</span></code>, or <code class="docutils literal notranslate"><span class="pre">--range</span></code> is given, fetches the last
+1 hour from now.</p></li>
 <li><p>If only <code class="docutils literal notranslate"><span class="pre">--from</span></code> is given, fetches 1 day starting at <code class="docutils literal notranslate"><span class="pre">--from</span></code>.</p></li>
 <li><p>If only <code class="docutils literal notranslate"><span class="pre">--to</span></code> is given, fetches 1 day ending at <code class="docutils literal notranslate"><span class="pre">--to</span></code>.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--range</span></code> accepts either <code class="docutils literal notranslate"><span class="pre">FROM,TO</span></code> timestamps or a duration <code class="docutils literal notranslate"><span class="pre">&lt;NUMBER&gt;&lt;UNIT&gt;</span></code>
-with units: <code class="docutils literal notranslate"><span class="pre">s</span></code> (seconds), <code class="docutils literal notranslate"><span class="pre">m</span></code> (minutes), <code class="docutils literal notranslate"><span class="pre">h</span></code> (hours), <code class="docutils literal notranslate"><span class="pre">d</span></code> (days), <code class="docutils literal notranslate"><span class="pre">w</span></code> (weeks),
-<code class="docutils literal notranslate"><span class="pre">M</span></code> (months, where <code class="docutils literal notranslate"><span class="pre">1M</span></code> = 30 days). Examples: <code class="docutils literal notranslate"><span class="pre">45s</span></code>, <code class="docutils literal notranslate"><span class="pre">10m</span></code>, <code class="docutils literal notranslate"><span class="pre">2h</span></code>, <code class="docutils literal notranslate"><span class="pre">3d</span></code>, <code class="docutils literal notranslate"><span class="pre">2w</span></code>, <code class="docutils literal notranslate"><span class="pre">1M</span></code>.</p></li>
-<li><p>Duration <code class="docutils literal notranslate"><span class="pre">--range</span></code> can be combined with either <code class="docutils literal notranslate"><span class="pre">--from</span></code> (anchors start) or
-<code class="docutils literal notranslate"><span class="pre">--to</span></code> (anchors end), but not both.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--range</span></code> accepts either <code class="docutils literal notranslate"><span class="pre">FROM,TO</span></code> timestamps or a duration
+<code class="docutils literal notranslate"><span class="pre">&lt;NUMBER&gt;&lt;UNIT&gt;</span></code> with units: <code class="docutils literal notranslate"><span class="pre">s</span></code> (seconds), <code class="docutils literal notranslate"><span class="pre">m</span></code> (minutes), <code class="docutils literal notranslate"><span class="pre">h</span></code>
+(hours), <code class="docutils literal notranslate"><span class="pre">d</span></code> (days), <code class="docutils literal notranslate"><span class="pre">w</span></code> (weeks), <code class="docutils literal notranslate"><span class="pre">M</span></code> (months, where <code class="docutils literal notranslate"><span class="pre">1M</span></code> = 30
+days). Examples: <code class="docutils literal notranslate"><span class="pre">45s</span></code>, <code class="docutils literal notranslate"><span class="pre">10m</span></code>, <code class="docutils literal notranslate"><span class="pre">2h</span></code>, <code class="docutils literal notranslate"><span class="pre">3d</span></code>, <code class="docutils literal notranslate"><span class="pre">2w</span></code>, <code class="docutils literal notranslate"><span class="pre">1M</span></code>.</p></li>
+<li><p>Duration <code class="docutils literal notranslate"><span class="pre">--range</span></code> can be combined with either <code class="docutils literal notranslate"><span class="pre">--from</span></code> (anchors start)
+or <code class="docutils literal notranslate"><span class="pre">--to</span></code> (anchors end), but not both.</p></li>
 </ul>
 </section>
 <section id="output-formats-and-table-options">
 <h2>Output Formats and Table Options<a class="headerlink" href="#output-formats-and-table-options" title="Link to this heading"></a></h2>
 <ul class="simple">
-<li><p><strong>Default (camonitor format):</strong> Prints each sample chronologically with PV name,
-timestamp, value, and alarm status/severity.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--json</span></code>: Return data in raw JSON format instead of the default camonitor format.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--table</span></code>: Format output as a human-readable aligned table with a column for each PV.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--csv</span></code>: Format output as semicolon-separated CSV with a column for each PV.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--map</span> <span class="pre">MAPPING</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> or <code class="docutils literal notranslate"><span class="pre">--csv</span></code> mode, specify custom abbreviations
-for PV column headers, alarm statuses/severities, or <code class="docutils literal notranslate"><span class="pre">disconnected</span></code> in the form
-<code class="docutils literal notranslate"><span class="pre">PV1-&gt;COL1,PV2-&gt;COL2,TIMEOUT-&gt;TMO,disconnected-&gt;DISC</span></code>. Can be specified multiple times.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--map-key</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> mode, abbreviate PV column headers and status/alarm flags
-and print a legend below.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--forward-fill</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> or <code class="docutils literal notranslate"><span class="pre">--csv</span></code> mode, fill missing cells with the
-most recent known value of each PV.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">--include-initial</span></code>: In <code class="docutils literal notranslate"><span class="pre">camonitor</span></code>, <code class="docutils literal notranslate"><span class="pre">table</span></code>, or <code class="docutils literal notranslate"><span class="pre">csv</span></code> mode, include the initial
-Archiver sample prior to <code class="docutils literal notranslate"><span class="pre">--from</span></code>.</p></li>
+<li><p><strong>Default (camonitor format):</strong> Prints each sample chronologically with PV
+name, timestamp, value, and alarm status/severity.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--json</span></code>: Return data in raw JSON format instead of the default camonitor
+format.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--table</span></code>: Format output as a human-readable aligned table with a column
+for each PV.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--csv</span></code>: Format output as semicolon-separated CSV with a column for each
+PV.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--map</span> <span class="pre">MAPPING</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> or <code class="docutils literal notranslate"><span class="pre">--csv</span></code> mode, specify custom
+abbreviations for PV column headers, alarm statuses/severities, or
+<code class="docutils literal notranslate"><span class="pre">disconnected</span></code> in the form
+<code class="docutils literal notranslate"><span class="pre">PV1-&gt;COL1,PV2-&gt;COL2,TIMEOUT-&gt;TMO,disconnected-&gt;DISC</span></code>. Can be specified
+multiple times.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--map-key</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> mode, abbreviate PV column headers and
+status/alarm flags and print a legend below.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--forward-fill</span></code>: In <code class="docutils literal notranslate"><span class="pre">--table</span></code> or <code class="docutils literal notranslate"><span class="pre">--csv</span></code> mode, fill missing cells
+with the most recent known value of each PV.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--include-initial</span></code>: In <code class="docutils literal notranslate"><span class="pre">camonitor</span></code>, <code class="docutils literal notranslate"><span class="pre">table</span></code>, or <code class="docutils literal notranslate"><span class="pre">csv</span></code> mode,
+include the initial Archiver sample prior to <code class="docutils literal notranslate"><span class="pre">--from</span></code>.</p></li>
 </ul>
 </section>
 <section id="command-line-help-output">
@@ -261,7 +290,7 @@ Time range defaults and rules:
           </div>
           <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
         <a href="index.html" class="btn btn-neutral float-left" title="Welcome to archiver-get" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
-        <a href="license.html" class="btn btn-neutral float-right" title="archiver-get License" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+        <a href="examples.html" class="btn btn-neutral float-right" title="archiver-get examples" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
     </div>
 
   <hr/>
