@@ -36,35 +36,31 @@ Enter these commands::
 
   ./mk-dist.sh
 
-Upload files to sourceforge
-+++++++++++++++++++++++++++
+Upload files to github
+++++++++++++++++++++++
 
-Upload the documentation with::
+Run::
 
-  ./sourceforge-upload-html.sh
+  ./github-upload-html.sh
 
-Upload the distribution files with::
+and follwow the instructions printed on the console.
 
-  ./sourceforge-upload-distfiles.sh
+Now go to "Releases" on the web site, click on "draft a new release". Select
+a tag and upload the wheel and distribution tar file from directory ../dist.
 
 Prepare the local repository
 ++++++++++++++++++++++++++++
 
-Use these commands to change mq patches to regular mercurial patches::
-
-  hg qcommit -m backup
-  hg qfinish -a
-
 Give a tag::
 
-  hg tag <VERSION>
+  git tag <VERSION>
 
-upload the repository to sourceforge
-++++++++++++++++++++++++++++++++++++
+upload the repository to github
++++++++++++++++++++++++++++++++
 
-Push all patches to the central sourceforge repository::
+Push all patches to the central github repository::
 
-  ./sourceforge-push.sh
+  ./github-push.sh
 
 Upload to pypi
 ++++++++++++++

@@ -17,7 +17,7 @@ Goetz Pfeiffer <goetzpf@googlemail.com>
 Homepage
 --------
 
-http://archiver-get.sourceforge.net/
+https://goetzpf.github.io/archiver-get/
 
 Documentation
 -------------
@@ -29,7 +29,7 @@ read it by entering::
 
 The documentation is also available on the web at:
 
-http://archiver-get.sourceforge.net/
+https://goetzpf.github.io/archiver-get/
 
 The sources are written in ReStructuredText format. Sphinx / docutils
 (http://docutils.sourceforge.net/) is used to generate html documentation from
@@ -55,7 +55,7 @@ Install from source (tar.gz or zip file)
 
 Download the file from here:
 
-* https://sourceforge.net/projects/archiver-get/files/
++ https://github.com/goetzpf/archiver-get/releases
 
 Download archiver-get_[version].tar.gz from this web site.
 

@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "http://archiver-get.sourceforge.net"
+Homepage = "https://goetzpf.github.io/archiver-get"
 
 [project.scripts]
 archiver-get = "archiver_get.archiver_get:main"

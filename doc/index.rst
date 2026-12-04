@@ -58,22 +58,24 @@ Distribution
 
 Here is the directory with tar and wheel files:
 
-`download archiver-get <https://sourceforge.net/projects/archiver-get/files>`_
+`download archiver-get <https://github.com/goetzpf/git-gq/releases>`_
 
 Repository access
 =================
 
 You can either access the software repository by a web interface:
 
-`browse archiver-get repository <https://sourceforge.net/p/archiver-get/code>`_.
+`browse archiver-get repository <https://github.com/goetzpf/archiver-get>`_
 
-Or, if you plan to extend or improve archiver-get I would recommend that you get
-a clone of the repository with this command::
+Or, if you plan to extend or improve archiver-get I would recommend that you
+get a clone of the repository with this command::
 
-  hg clone http://hg.code.sf.net/p/archiver-get/code archiver-get-code
+  git clone https://github.com/goetzpf/archiver-get.git
 
-archiver-get at sourceforge
-===========================
+archiver-get at github
+======================
 
-You find the sourceforge summary page for archiver-get at
-`archiver-get at Sourceforge <https://sourceforge.net/projects/archiver-get/>`_.
+You find the github summary page for archiver-get at:
+
+`archiver-get at github <https://github.com/goetzpf/archiver-get>`_.
+

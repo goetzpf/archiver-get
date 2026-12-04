@@ -17,13 +17,6 @@ if [ "$#" -lt 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
     exit 0
 fi
 
-USE_MQ=""
-if hg qapplied >/dev/null 2>&1; then
-    if [ -n "$(hg qapplied)" ]; then
-        USE_MQ="yes"
-    fi
-fi
-
 VERSION="$1"
 
 # 1. Patch #VERSION# markers in Python modules and Sphinx configs
@@ -39,9 +32,4 @@ done
 sed -i -e "/^\[project\]/,/^\[/ s/^version[[:space:]]*=.*/version = \"$VERSION\"/" pyproject.toml
 
 # 3. Record the version bump as an mq patch or standard commit
-if [ -z "$USE_MQ" ]; then
-    hg commit -m "The version was changed to $VERSION."
-else
-    hg qnew new-version-$VERSION -m "The version was changed to $VERSION."
-    echo "A new mq patch was created."
-fi
+git commit -m "The version was changed to $VERSION."
