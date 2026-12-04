@@ -30,5 +30,8 @@ doc/_build
 # Manifest file:
 MANIFEST
 
+# Repo for documentation generation:
+administration_tools/archiver-get-pages
+
 # Files from git-gq <https://goetzpf.github.io/git-gq/>
 .gqpatches
