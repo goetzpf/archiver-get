@@ -32,4 +32,4 @@ done
 sed -i -e "/^\[project\]/,/^\[/ s/^version[[:space:]]*=.*/version = \"$VERSION\"/" pyproject.toml
 
 # 3. Record the version bump as an mq patch or standard commit
-git commit -m "The version was changed to $VERSION."
+git commit -a -m "The version was changed to $VERSION."
