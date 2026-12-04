@@ -48,13 +48,6 @@ You find comprehensive documentation here:
 
 :doc:`archiver-get`
 
-Documentation
-=============
-
-You find comprehensive documentation here:
-
-:doc:`archiver-get`
-
 Download
 ========
 
