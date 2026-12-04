@@ -1,0 +1,172 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Welcome to archiver-get &mdash; archiver-get 1.0.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=7a5cd723" />
+
+  
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=8d563738"></script>
+      <script src="_static/doctools.js?v=9bcbadda"></script>
+      <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="archiver-get: Fetch PV data from an EPICS Archiver Appliance" href="archiver-get.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="#" class="icon icon-home">
+            archiver-get
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+<li class="toctree-l1"><a class="reference internal" href="archiver-get.html">archiver-get: Fetch PV data from an EPICS Archiver Appliance</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#introduction">Introduction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#configuration">Configuration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#commands">Commands</a></li>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#time-range-rules-and-defaults">Time Range Rules and Defaults</a></li>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#output-formats-and-table-options">Output Formats and Table Options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="archiver-get.html#command-line-help-output">Command-Line Help Output</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="license.html">archiver-get License</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="#">archiver-get</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="#" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Welcome to archiver-get</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/index.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <a class="reference external image-reference" href="http://www.helmholtz-berlin.de"><img alt="_images/logo_hzb_big.png" class="align-right" src="_images/logo_hzb_big.png" />
+</a>
+<section id="welcome-to-archiver-get">
+<h1>Welcome to archiver-get<a class="headerlink" href="#welcome-to-archiver-get" title="Link to this heading"></a></h1>
+<div class="toctree-wrapper compound">
+</div>
+<section id="a-command-line-tool-to-fetch-data-from-the-epics-archiver-appliance">
+<h2>A command-line tool to fetch data from the EPICS Archiver Appliance<a class="headerlink" href="#a-command-line-tool-to-fetch-data-from-the-epics-archiver-appliance" title="Link to this heading"></a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">archiver-get</span></code> is a command-line utility to query and download Process
+Variable (PV) archive data and metadata from an EPICS Archiver Appliance.</p>
+<p>It supports multiple output formats including <code class="docutils literal notranslate"><span class="pre">camonitor</span></code>-like output
+(default), human-readable aligned tables (<code class="docutils literal notranslate"><span class="pre">--table</span></code>), semicolon-separated
+CSV (<code class="docutils literal notranslate"><span class="pre">--csv</span></code>), and raw JSON (<code class="docutils literal notranslate"><span class="pre">--json</span></code>). In addition to fetching archive
+data, it can check whether PVs exist in the archiver, retrieve PV metadata,
+and search for PV names matching regular expressions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Author<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Goetz Pfeiffer &lt;<a class="reference external" href="mailto:goetzpf&#37;&#52;&#48;googlemail&#46;com">goetzpf<span>&#64;</span>googlemail<span>&#46;</span>com</a>&gt;</p>
+</dd>
+<dt class="field-even">Version<span class="colon">:</span></dt>
+<dd class="field-even"><p>1.0.0</p>
+</dd>
+</dl>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference external" href="https://goetzpf.github.io/">Goetz Pfeiffer’s Project site</a>
+for other open source projects.</p>
+</div>
+</section>
+<section id="license-and-copyright">
+<h2>License and copyright<a class="headerlink" href="#license-and-copyright" title="Link to this heading"></a></h2>
+<p>Copyright (c) 2026 by <a class="reference external" href="https://www.helmholtz-berlin.de">Helmholtz-Zentrum Berlin</a>.</p>
+<p>This software of this project can be used under GPL v.3, see <a class="reference internal" href="license.html"><span class="doc">archiver-get License</span></a>.</p>
+</section>
+<section id="documentation">
+<h2>Documentation<a class="headerlink" href="#documentation" title="Link to this heading"></a></h2>
+<p>You find comprehensive documentation here:</p>
+<p><a class="reference internal" href="archiver-get.html"><span class="doc">archiver-get: Fetch PV data from an EPICS Archiver Appliance</span></a></p>
+</section>
+<section id="distribution">
+<h2>Distribution<a class="headerlink" href="#distribution" title="Link to this heading"></a></h2>
+<p>Here is the directory with tar and wheel files:</p>
+<p><a class="reference external" href="https://sourceforge.net/projects/archiver-get/files">download archiver-get</a></p>
+</section>
+<section id="repository-access">
+<h2>Repository access<a class="headerlink" href="#repository-access" title="Link to this heading"></a></h2>
+<p>You can either access the software repository by a web interface:</p>
+<p><a class="reference external" href="https://sourceforge.net/p/archiver-get/code">browse archiver-get repository</a>.</p>
+<p>Or, if you plan to extend or improve archiver-get I would recommend that you get
+a clone of the repository with this command:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">hg</span> <span class="n">clone</span> <span class="n">http</span><span class="p">:</span><span class="o">//</span><span class="n">hg</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">sf</span><span class="o">.</span><span class="n">net</span><span class="o">/</span><span class="n">p</span><span class="o">/</span><span class="n">archiver</span><span class="o">-</span><span class="n">get</span><span class="o">/</span><span class="n">code</span> <span class="n">archiver</span><span class="o">-</span><span class="n">get</span><span class="o">-</span><span class="n">code</span>
+</pre></div>
+</div>
+</section>
+<section id="archiver-get-at-sourceforge">
+<h2>archiver-get at sourceforge<a class="headerlink" href="#archiver-get-at-sourceforge" title="Link to this heading"></a></h2>
+<p>You find the sourceforge summary page for archiver-get at
+<a class="reference external" href="https://sourceforge.net/projects/archiver-get/">archiver-get at Sourceforge</a>.</p>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="archiver-get.html" class="btn btn-neutral float-right" title="archiver-get: Fetch PV data from an EPICS Archiver Appliance" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Helmholtz-Zentrum Berlin GmbH.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
