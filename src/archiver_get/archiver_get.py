@@ -47,7 +47,7 @@ from typing import Any, Iterator
 from contextlib import contextmanager
 
 # version of the program:
-my_version= "1.0.0" #VERSION#
+my_version= "1.0.1" #VERSION#
 
 CONFIG_FILE_PATH = Path.home() / ".archiver-get.json"
 

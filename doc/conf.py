@@ -4,7 +4,7 @@ project = 'archiver-get'
 copyright = '2026, Helmholtz-Zentrum Berlin GmbH'
 author = 'Goetz Pfeiffer <goetzpf@googlemail.com>'
 # The short X.Y version.
-version = '1.0.0' #VERSION#
+version = '1.0.1' #VERSION#
 # The full version, including alpha/beta/rc tags.
 release = version
 
