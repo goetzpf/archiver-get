@@ -48,6 +48,8 @@ and follwow the instructions printed on the console.
 Now go to "Releases" on the web site, click on "draft a new release". Select
 a tag and upload the wheel and distribution tar file from directory ../dist.
 
+Note: Currently this seems only to work with Chrome, not with Firefox.
+
 Prepare the local repository
 ++++++++++++++++++++++++++++
 
